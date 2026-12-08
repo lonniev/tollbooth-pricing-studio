@@ -2,6 +2,23 @@
 
 Changes not yet released live in `changelog.d/`, one file per change — see the README there for why, and `scripts/changelog.py` for what folds them in at release time.
 
+## [1.23.4] — 2026-12-08
+
+### Changed
+
+- The Owl is the one place to ask for AI help. The toolbar's sparkle button is now the Owl, and the Oracle on the network map opens the same chat. An empty chat shows starter questions to tap.
+- The Oracle answers DPYC questions from the live Oracle service, not from facts built into the app. It never quotes a fee, credit expiry or version from memory, and it can now list services, resolve an npub to its MCP URL, suggest Lightning wallets and report current versions.
+
+- The network map no longer shows the Oracle. The 🦉 in the toolbar is the one way to ask it.
+
+### Fixed
+
+- Chat tables line up as a real grid and wrap long cells, instead of drifting columns cut off at the edge.
+- Tool status lines ("Consulting Operator…", "Summary updated.") collapse into one row of small chips, e.g. "Operator ×2 · Summary".
+
+- A consultant card's ⓘ opens their bio, and the card itself opens their room; the two no longer compete for the same tap.
+- The large card above "Begin meeting" no longer shows an ⓘ or "Tap to meet" that did nothing.
+
 ## [1.23.3] — 2026-11-27
 
 ### Changed
