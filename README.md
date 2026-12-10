@@ -73,7 +73,6 @@ Visual graph of the DPYC Certification Chain hierarchy: Prime Authority &rarr; A
 - **Pending Adoptions** — Authority owner queue of operator-initiated adoption requests (deferred-courtship flow), reviewed and approved from the Authority view
 - **Onboarding status** — credential readiness dashboard for operators and patrons
 - **Account statements** — SVG/PNG infographic rendering of patron balances
-- **Bitcoin notarization** — Merkle tree construction + OpenTimestamps submission with per-patron inclusion proofs
 - **Operator proof (NIP-98)** — kind-27235 Schnorr-signed events for high-value MCP tool authorization
 
 ### Traffic Log

@@ -211,7 +211,6 @@
 		EE0000010000000000000F04 /* ReconciliationUUIDTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE0000010000000000000E04 /* ReconciliationUUIDTests.swift */; };
 		EE0000010000000000000F05 /* ReconciliationDonePersistTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE0000010000000000000E05 /* ReconciliationDonePersistTests.swift */; };
 		KEYS000100000000000000B1 /* KeypairGeneratorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = KEYS000100000000000000A1 /* KeypairGeneratorSheet.swift */; };
-		NOTA000100000000000000B1 /* NotarizationStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = NOTA000100000000000000A1 /* NotarizationStatusView.swift */; };
 		ONBD000100000000000000B1 /* OnboardingStatusSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = ONBD000100000000000000A1 /* OnboardingStatusSheet.swift */; };
 		ORCL000100000000000000B1 /* OracleChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ORCL000100000000000000A1 /* OracleChatView.swift */; };
 		RCVR000100000000000000B1 /* RecoverPaymentSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = RCVR000100000000000000A1 /* RecoverPaymentSheet.swift */; };
@@ -446,7 +445,6 @@
 		EE0000010000000000000E04 /* ReconciliationUUIDTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReconciliationUUIDTests.swift; sourceTree = "<group>"; };
 		EE0000010000000000000E05 /* ReconciliationDonePersistTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReconciliationDonePersistTests.swift; sourceTree = "<group>"; };
 		KEYS000100000000000000A1 /* KeypairGeneratorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeypairGeneratorSheet.swift; sourceTree = "<group>"; };
-		NOTA000100000000000000A1 /* NotarizationStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotarizationStatusView.swift; sourceTree = "<group>"; };
 		ONBD000100000000000000A1 /* OnboardingStatusSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingStatusSheet.swift; sourceTree = "<group>"; };
 		ORCL000100000000000000A1 /* OracleChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OracleChatView.swift; sourceTree = "<group>"; };
 		RCVR000100000000000000A1 /* RecoverPaymentSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoverPaymentSheet.swift; sourceTree = "<group>"; };
@@ -652,7 +650,6 @@
 				AA00000100000000000000EC /* PricingDetailView.swift */,
 				AA00000100000000000000ED /* ToolPriceListView.swift */,
 				AA00000100000000000000EE /* ToolPriceRow.swift */,
-				NOTA000100000000000000A1 /* NotarizationStatusView.swift */,
 				ADPT000100000000000000A1 /* RegisterOperatorSheet.swift */,
 				ADPT000200000000000000A1 /* ProofConsentSection.swift */,
 				ADPT000300000000000000A1 /* SeekAdoptionSheet.swift */,
@@ -1093,7 +1090,6 @@
 				AA00000100000000000000BC /* PricingDetailView.swift in Sources */,
 				AA00000100000000000000BD /* ToolPriceListView.swift in Sources */,
 				AA00000100000000000000BE /* ToolPriceRow.swift in Sources */,
-				NOTA000100000000000000B1 /* NotarizationStatusView.swift in Sources */,
 				ADPT000100000000000000B1 /* RegisterOperatorSheet.swift in Sources */,
 				ADPT000200000000000000B1 /* ProofConsentSection.swift in Sources */,
 				ADPT000300000000000000B1 /* SeekAdoptionSheet.swift in Sources */,

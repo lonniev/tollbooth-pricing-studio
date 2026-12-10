@@ -1,0 +1,1 @@
+- The pricing screen no longer shows Bitcoin notarization. The status row and its OpenTimestamps detail are gone, and a tool is no longer priced free just because it is named `list_notarizations`.
