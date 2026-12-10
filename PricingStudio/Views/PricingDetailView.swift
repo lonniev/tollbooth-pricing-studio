@@ -140,10 +140,6 @@ struct PricingDetailView: View {
 
                         // Authority balance is on the Authority tab now
 
-                        if let endpoint = target.mcpEndpointURL {
-                            NotarizationStatusView(operatorNpub: target.npub, endpointURL: endpoint)
-                        }
-
                         trancheLifetimeSection(model: model)
 
                         couponsSection(tools: allTools)

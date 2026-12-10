@@ -2267,7 +2267,7 @@ actor MCPService {
         // Explicitly free tools (oracle delegation, balance)
         if name.contains("how_to_join") || name.contains("lookup_member")
             || name.contains("dpyc_about") || name.contains("network_advisory")
-            || name.contains("check_balance") || name.contains("list_notarizations") {
+            || name.contains("check_balance") {
             return ("free", 0)
         }
 
