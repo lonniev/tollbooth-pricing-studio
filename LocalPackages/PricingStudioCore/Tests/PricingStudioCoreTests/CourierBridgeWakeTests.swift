@@ -3,13 +3,11 @@ import XCTest
 
 /// Confirms the Studio-side Courier Bridge wake path (pricing-studio#139).
 ///
-/// Before this type existed, a terminated / locked Studio could only learn about
-/// a proof request via (a) a foreground WebSocket or (b) CloudKit InboxSignal
-/// from another already-foregrounded peer device. Neither covers the reported
-/// repro: Studio terminated, iPhone locked, no peer device awake. These tests
-/// lock the content-free wake contract the app wires into remote-notification
-/// handling, and the device-token registration shape the patron hands their
-/// own Bridge.
+/// A terminated / locked Studio learns about a proof request from a content-free
+/// APNs wake, then drains relays itself. A CloudKit-shaped push is not that
+/// wake. These tests lock the content-free contract the iPhone wires into
+/// remote-notification handling, and the device-token registration shape the
+/// patron hands their own bridge. The watch does not use this socket path.
 final class CourierBridgeWakeTests: XCTestCase {
 
     // MARK: - Recognition (the defect #139 needs)
@@ -68,8 +66,7 @@ final class CourierBridgeWakeTests: XCTestCase {
     }
 
     func testRejectsCloudKitInboxSignalShape() {
-        // InboxSignal is a separate peer-wake path; it must not be mistaken for
-        // a Bridge wake (and Bridge handling must not steal CloudKit pushes).
+        // A CloudKit-shaped payload is not a Bridge wake.
         let info: [AnyHashable: Any] = [
             "ck": [
                 "cksub": "inbox-signal-zone-v3",

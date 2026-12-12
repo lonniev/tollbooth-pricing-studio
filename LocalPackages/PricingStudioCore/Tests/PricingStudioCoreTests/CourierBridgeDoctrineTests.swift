@@ -83,6 +83,33 @@ final class CourierBridgeDoctrineTests: XCTestCase {
 
     // MARK: - Signing gesture
 
+    func testRule5DecryptsOnDeviceAndFetchesOverWatchifierHTTPS() {
+        XCTAssertTrue(
+            CourierBridgeDoctrine.payloadDecryptAndProvenanceOnDevice,
+            "kind-1059 decrypt and provenance stay on the device"
+        )
+        XCTAssertEqual(CourierBridgeDoctrine.watchifierComponent, "tollbooth-watchifier")
+        XCTAssertEqual(CourierBridgeDoctrine.watchCiphertextTransport, .watchifierHTTPS)
+        XCTAssertFalse(
+            CourierBridgeDoctrine.rawRelayWebSocketAllowedOnWatchOS,
+            "watchOS TN3135 blocks a raw relay WebSocket"
+        )
+        XCTAssertFalse(
+            CourierBridgeDoctrine.WatchCiphertextTransport.rawRelayWebSocket
+                == CourierBridgeDoctrine.watchCiphertextTransport
+        )
+    }
+
+    func testApprovalOnlyOuterTagIsOptionalAndExact() {
+        XCTAssertEqual(CourierBridgeDoctrine.approvalOnlyOuterTag, ["t", "dpyc-approval"])
+        XCTAssertTrue(
+            CourierBridgeDoctrine.carriesApprovalOnlyOuterTag([["p", "ab"], ["t", "dpyc-approval"]])
+        )
+        XCTAssertFalse(CourierBridgeDoctrine.carriesApprovalOnlyOuterTag([["p", "ab"]]))
+        XCTAssertFalse(CourierBridgeDoctrine.carriesApprovalOnlyOuterTag([["t", "other"]]))
+        XCTAssertFalse(CourierBridgeDoctrine.carriesApprovalOnlyOuterTag([]))
+    }
+
     func testRejectMayCompleteLockedAcceptRequiresUnlock() {
         XCTAssertTrue(CourierBridgeDoctrine.mayComplete(.rejectWhileLocked))
         XCTAssertTrue(CourierBridgeDoctrine.mayComplete(.acceptRequiresUnlock))

@@ -126,7 +126,6 @@
 		AA000001000000000000F002 /* AvatarPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000001000000000000F001 /* AvatarPickerView.swift */; };
 		AA00000100000000ATBR0011 /* AdaptiveTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000ATBR0001 /* AdaptiveTabBar.swift */; };
 		AA00000100000000DEDU0011 /* EntityDeduplicator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000DEDU0001 /* EntityDeduplicator.swift */; };
-		AA00000100000000INBX0011 /* InboxSignalService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000INBX0001 /* InboxSignalService.swift */; };
 		AA00000100000000CBTK0011 /* CourierBridgeTokenStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000CBTK0001 /* CourierBridgeTokenStore.swift */; };
 		AA00000100000000NTSC0011 /* NotificationToggleSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000NTSC0001 /* NotificationToggleSection.swift */; };
 		AADD000100000000000000FA /* RelayRegistryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AADD000100000000000000FB /* RelayRegistryService.swift */; };
@@ -152,7 +151,6 @@
 		BB0000010000000000000A01 /* NotifiedEventStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000A02 /* NotifiedEventStoreTests.swift */; };
 		BB0000010000000000000A61 /* DMConversationDedupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000A62 /* DMConversationDedupTests.swift */; };
 		BB0000010000000000000A63 /* NostrConnectSessionNameTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000A64 /* NostrConnectSessionNameTests.swift */; };
-		BB0000010000000000000A11 /* InboxSignalServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000A12 /* InboxSignalServiceTests.swift */; };
 		BB000001000000000000CB11 /* CourierBridgeTokenStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000CB12 /* CourierBridgeTokenStoreTests.swift */; };
 		BB0000010000000000000A31 /* CloudKitSchemaInitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000A32 /* CloudKitSchemaInitTests.swift */; };
 		BB0000010000000000000A41 /* EntityDeduplicatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000A42 /* EntityDeduplicatorTests.swift */; };
@@ -361,7 +359,6 @@
 		AA000001000000000000F001 /* AvatarPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvatarPickerView.swift; sourceTree = "<group>"; };
 		AA00000100000000ATBR0001 /* AdaptiveTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveTabBar.swift; sourceTree = "<group>"; };
 		AA00000100000000DEDU0001 /* EntityDeduplicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntityDeduplicator.swift; sourceTree = "<group>"; };
-		AA00000100000000INBX0001 /* InboxSignalService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxSignalService.swift; sourceTree = "<group>"; };
 		AA00000100000000CBTK0001 /* CourierBridgeTokenStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourierBridgeTokenStore.swift; sourceTree = "<group>"; };
 		AA00000100000000NTSC0001 /* NotificationToggleSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationToggleSection.swift; sourceTree = "<group>"; };
 		AADD000100000000000000FB /* RelayRegistryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayRegistryService.swift; sourceTree = "<group>"; };
@@ -383,7 +380,6 @@
 		BB0000010000000000000A02 /* NotifiedEventStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotifiedEventStoreTests.swift; sourceTree = "<group>"; };
 		BB0000010000000000000A62 /* DMConversationDedupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DMConversationDedupTests.swift; sourceTree = "<group>"; };
 		BB0000010000000000000A64 /* NostrConnectSessionNameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NostrConnectSessionNameTests.swift; sourceTree = "<group>"; };
-		BB0000010000000000000A12 /* InboxSignalServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxSignalServiceTests.swift; sourceTree = "<group>"; };
 		BB000001000000000000CB12 /* CourierBridgeTokenStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourierBridgeTokenStoreTests.swift; sourceTree = "<group>"; };
 		BB0000010000000000000A32 /* CloudKitSchemaInitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudKitSchemaInitTests.swift; sourceTree = "<group>"; };
 		BB0000010000000000000A42 /* EntityDeduplicatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntityDeduplicatorTests.swift; sourceTree = "<group>"; };
@@ -599,7 +595,6 @@
 				AA00000100000000000000FD /* TrafficLogger.swift */,
 				AA0000010000000000000412 /* OpenRouterService.swift */,
 				AA0000010000000000000801 /* DMPollingService.swift */,
-				AA00000100000000INBX0001 /* InboxSignalService.swift */,
 				AA00000100000000CBTK0001 /* CourierBridgeTokenStore.swift */,
 				AA00000100000000DEDU0001 /* EntityDeduplicator.swift */,
 				AA0000010000000000000F50 /* PatronBalancePreferences.swift */,
@@ -771,7 +766,6 @@
 				BB0000010000000000000A02 /* NotifiedEventStoreTests.swift */,
 				BB0000010000000000000A62 /* DMConversationDedupTests.swift */,
 				BB0000010000000000000A64 /* NostrConnectSessionNameTests.swift */,
-				BB0000010000000000000A12 /* InboxSignalServiceTests.swift */,
 				BB000001000000000000CB12 /* CourierBridgeTokenStoreTests.swift */,
 				BB0000010000000000000A32 /* CloudKitSchemaInitTests.swift */,
 				BB0000010000000000000A42 /* EntityDeduplicatorTests.swift */,
@@ -1173,7 +1167,6 @@
 				NC4600000000000000000012 /* NostrConnectViews.swift in Sources */,
 				AADD000100000000000000FE /* RelayView.swift in Sources */,
 				AA0000010000000000000811 /* DMPollingService.swift in Sources */,
-				AA00000100000000INBX0011 /* InboxSignalService.swift in Sources */,
 				AA00000100000000CBTK0011 /* CourierBridgeTokenStore.swift in Sources */,
 				AA00000100000000DEDU0011 /* EntityDeduplicator.swift in Sources */,
 				AA0000010000000000000F51 /* PatronBalancePreferences.swift in Sources */,
@@ -1214,7 +1207,6 @@
 				BB0000010000000000000A01 /* NotifiedEventStoreTests.swift in Sources */,
 				BB0000010000000000000A61 /* DMConversationDedupTests.swift in Sources */,
 				BB0000010000000000000A63 /* NostrConnectSessionNameTests.swift in Sources */,
-				BB0000010000000000000A11 /* InboxSignalServiceTests.swift in Sources */,
 				BB000001000000000000CB11 /* CourierBridgeTokenStoreTests.swift in Sources */,
 				BB0000010000000000000A31 /* CloudKitSchemaInitTests.swift in Sources */,
 				BB0000010000000000000A41 /* EntityDeduplicatorTests.swift in Sources */,

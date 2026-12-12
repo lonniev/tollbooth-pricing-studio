@@ -90,10 +90,6 @@ final class DMPollingService {
     func startPolling(modelContext: ModelContext) {
         if pollingTask != nil { return }
         requestNotificationPermission()
-        // RECEIVER side of the InboxSignal wake-up relay: make sure this
-        // device holds the CloudKit subscription that turns another device's
-        // marker write into a push here.
-        Task { await InboxSignalService.shared.ensureSubscription() }
         startSubscriptions(modelContext: modelContext)
         TrafficLogger.shared.log(.outbound, label: "DM Poll Start", detail: "Background polling started (\(Int(pollInterval))s interval, subs=\(subscriptionsActive))")
 
@@ -203,10 +199,6 @@ final class DMPollingService {
         }.value
         applyBackgroundResults(results, priorWatermarks: timestamps)
         lastPollAt = Date()
-        // The padlock wake push has served its purpose (APNs-priority wake);
-        // leaving it in Notification Center is pure noise next to the real
-        // banner the drain just posted.
-        removeWakePushBanners()
     }
 
     /// One fetch straight from the relays each time Studio becomes active.
@@ -240,27 +232,6 @@ final class DMPollingService {
                                  detail: "\(fresh) message\(fresh == 1 ? "" : "s") past the watermark")
     }
 
-    /// Remove delivered remote pushes from Notification Center — on this
-    /// device and, via mirroring, the watch.
-    ///
-    /// Current InboxSignal subscriptions are silent content-available wakes
-    /// and post nothing. This stays so a device still holding an older
-    /// "🔒 Secure Courier message" alert subscription does not leave that
-    /// padlock beside Allow Access. Only push-triggered notifications are
-    /// removed. The drain's own banners are local (a nil trigger), including
-    /// one the person is looking at, so they are left alone.
-    func removeWakePushBanners() {
-        UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
-            let wakeIds = delivered
-                .filter { $0.request.trigger is UNPushNotificationTrigger }
-                .map(\.request.identifier)
-            guard !wakeIds.isEmpty else { return }
-            // Fetch `.current()` again inside the callback. The center is not
-            // Sendable, and capturing the outer one trips Swift 6.
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: wakeIds)
-        }
-    }
-
     // MARK: - Subscriptions
 
     private func startSubscriptions(modelContext: ModelContext) {
@@ -272,22 +243,6 @@ final class DMPollingService {
         // Historical backfill from the `since` window is ignored.
         subManager.onNewEvent = { [weak self] npub, event in
             guard let self else { return }
-
-            // SENDER side of the InboxSignal wake-up relay: a live gift wrap
-            // for one of our npubs → marker record in the user's private
-            // CloudKit DB so their other devices get a push and drain. Only
-            // this live-subscription path publishes — the background drain
-            // goes through dmPollEntities and never reaches this closure, so
-            // the receiving device can't re-signal. Gate is on RECEIPT time
-            // (wrap created_at is fuzzed up to 48h by NIP-59).
-            if InboxSignalService.shouldSignal(
-                kind: event.kind,
-                receivedAt: Date(),
-                subscriptionsStartedAt: self.subscriptionsStartedAt,
-                alreadyNotified: self.notifiedStore.contains(npub: npub, eventId: event.id)
-            ) {
-                Task { await InboxSignalService.shared.publishSignal(eventId: event.id, npub: npub) }
-            }
 
             // Skip decryption entirely for old events — they clog the queue
             // and delay processing of genuinely new DMs
@@ -331,16 +286,7 @@ final class DMPollingService {
                         let isSelfNotice = dm.senderPubkeyHex == pubKeyHex
                             && dm.recipientPubkeyHex == pubKeyHex
                         if (!dm.isFromMe || isSelfNotice) && isNew {
-                            // A courier request's text copy waits for its form,
-                            // which is the copy that counts (CourierTwinLedger).
-                            if dm.courierTextTwinNonce != nil {
-                                Task { @MainActor in
-                                    try? await Task.sleep(for: CourierTwinLedger.textCopyHold)
-                                    self.announceLiveDM(npub: npub, dm: dm)
-                                }
-                            } else {
-                                self.announceLiveDM(npub: npub, dm: dm)
-                            }
+                            self.announceLiveDM(npub: npub, dm: dm)
                         }
                         self.lastPollAt = Date()
                         let isCourierLog = CourierPayload.isCourierTraffic(content: dm.content, tags: dm.tags)
@@ -447,40 +393,14 @@ final class DMPollingService {
         }
     }
 
-    /// Nonces a live-socket text copy has already announced in THIS process.
-    /// Not persisted. Writing a text copy into the twin ledger would keep a
-    /// later launch from posting Allow Access for the form. The set only
-    /// stops this process from banner-ing both copies.
-    private var sessionTextNonces: Set<String> = []
-
     /// Badge and banner for one live inbound DM. Relays replay their backlog on
     /// every (re)connect, so the durable event store collapses repeats to one
-    /// announcement; a courier request's two copies count once (CourierTwinLedger).
-    /// Delivery to the chat happens before this and is not gated by it.
+    /// announcement. Delivery to the chat happens before this and is not gated
+    /// by it. Allow Access banners on this iPhone or iPad stay down when
+    /// Approvals on Watch is on; the Watch fetches the wrap itself.
     private func announceLiveDM(npub: String, dm: DecryptedDM) {
         let fresh = notifiableEventIds(npub: npub, eventIds: [dm.rawEventId])
         guard !fresh.isEmpty else { return }
-        if let textNonce = dm.courierTextTwinNonce {
-            // The 5-second hold already waited for the form. If the form
-            // counted — here, or in a previous launch — stay silent. Otherwise
-            // this process may announce the text copy once, without recording
-            // the nonce. The form remains free to post Allow Access later.
-            if twinLedger.contains(nonce: textNonce) { return }
-            guard sessionTextNonces.insert(textNonce).inserted else { return }
-            // Approvals Only and a per-identity mute do not banner this copy.
-            // Don't keep the claim: it would also swallow the form's Allow
-            // Access banner, which those modes still post.
-            guard NostrNotificationPreferences.shouldPostBanner(
-                .traffic,
-                mode: notificationMode,
-                actorMuted: NostrNotificationPreferences.isMuted(npub: npub)
-            ) else {
-                sessionTextNonces.remove(textNonce)
-                return
-            }
-        } else if !claimFormNonce(dm.courierFormNonce) {
-            return
-        }
         var updated = unreadCounts
         updated[npub] = (updated[npub] ?? 0) + 1
         unreadCounts = updated
@@ -496,41 +416,6 @@ final class DMPollingService {
         }
     }
 
-    /// Record a form nonce in the persisted ledger. A text copy this process
-    /// already announced owns that nonce until the process ends, so the form
-    /// does not raise a second banner beside it — and the claim is not written
-    /// down, so the next launch can still post Allow Access.
-    private func claimFormNonce(_ nonce: String?) -> Bool {
-        if let nonce, sessionTextNonces.contains(nonce) { return false }
-        return twinLedger.counts(nonce: nonce)
-    }
-
-    /// The fresh events of a batch that count. A courier request's two copies
-    /// are one message and the form is the one that counts (CourierTwinLedger).
-    /// These batches — the poll fallback, the background drain, and catch-up —
-    /// have no 5-second live-socket hold, so a text copy is suppressed and does
-    /// not consume the nonce. Events with no decoded message pass through.
-    private func countedFreshIds(_ fresh: [String], dms: [DecryptedDM]) -> [String] {
-        let freshSet = Set(fresh)
-        let decoded = dms.filter { freshSet.contains($0.rawEventId) }
-        let decodedIds = Set(decoded.map(\.rawEventId))
-        // Leave a form alone when this process's live socket already announced
-        // its text copy. Passing it to the ledger would persist the nonce and
-        // the banner would never follow.
-        let announceable = decoded.filter { dm in
-            guard let form = dm.courierFormNonce else { return true }
-            return !sessionTextNonces.contains(form)
-        }
-        let counted = twinLedger.countedIds(announceable.map {
-            (id: $0.rawEventId, formNonce: $0.courierFormNonce, textNonce: $0.courierTextTwinNonce)
-        }, textCopies: .suppress)
-        let announceableIds = Set(announceable.map(\.rawEventId))
-        return fresh.filter { id in
-            if !decodedIds.contains(id) { return true }
-            return announceableIds.contains(id) && counted.contains(id)
-        }
-    }
-
     // MARK: - Apply results (MainActor)
 
     private func applyResults(_ results: [DMPollResult]) {
@@ -539,7 +424,7 @@ final class DMPollingService {
             // Dedup per-message against the durable store so a re-fetch of the
             // same events never re-announces (the watermark is the first guard;
             // this is the second, and it survives processes).
-            let fresh = countedFreshIds(notifiableEventIds(npub: r.npub, eventIds: r.newEventIds), dms: r.newDMs)
+            let fresh = notifiableEventIds(npub: r.npub, eventIds: r.newEventIds)
             if !fresh.isEmpty {
                 updated[r.npub] = (updated[r.npub] ?? 0) + fresh.count
                 let plainCount = postApprovalNotifications(npub: r.npub, freshEventIds: fresh, dms: r.newDMs)
@@ -592,7 +477,7 @@ final class DMPollingService {
                 // first-sight baseline gate. The store persists across these
                 // short-lived background processes, so consecutive wakes don't
                 // re-announce the same DM even before the watermark advances.
-                let fresh = countedFreshIds(notifiableEventIds(npub: r.npub, eventIds: r.newEventIds), dms: r.newDMs)
+                let fresh = notifiableEventIds(npub: r.npub, eventIds: r.newEventIds)
                 if !fresh.isEmpty {
                     updatedUnread[r.npub] = (updatedUnread[r.npub] ?? 0) + fresh.count
                     let plainCount = postApprovalNotifications(npub: r.npub, freshEventIds: fresh, dms: r.newDMs)
@@ -657,20 +542,6 @@ final class DMPollingService {
     /// stops a replayed, already-read DM from re-banner-ing.
     private var notifiedStore = NotifiedEventStore()
 
-    /// Nonces we've already raised an approval banner for. The courier
-    /// double-encodes each challenge (NIP-04 + NIP-44), so one logical
-    /// approval arrives as two distinct Nostr events that share a nonce —
-    /// the real unit of approval. The per-event NotifiedEventStore can't
-    /// collapse them (different event ids). Persisted, bounded, and expired
-    /// after the challenge window, so a background drain does not start from
-    /// an empty set and raise the twin as a second Allow Access banner.
-    private var postedApprovalTokens = ExpiringTokenLedger.approvalTokens()
-
-    /// Counts each courier request once: its form and its text copy are two
-    /// events but one message. Persisted across the background launches that
-    /// used to start from an empty set and leak the text copy.
-    private var twinLedger = CourierTwinLedger(defaults: .standard)
-
     /// Which of `eventIds` should produce a notification now, honoring the mode.
     /// Dedup lives HERE — upstream of postLocalNotification — so the badge count
     /// and the banner stay in lock-step and a replayed event increments neither.
@@ -691,33 +562,22 @@ final class DMPollingService {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
-    /// Post the actionable Wrist Approval banner for a classified proof
-    /// challenge. Approve/Reject live in the category (mirrored to the
-    /// watch); everything the action handler needs travels in userInfo,
-    /// precomputed here so the handler is dumb. Dedup is the CALLER's
-    /// responsibility, same contract as postLocalNotification.
+    /// Post the Allow Access banner for a classified proof challenge on this
+    /// iPhone or iPad. Approve/Reject live in the category; everything the
+    /// action handler needs travels in userInfo. Approvals on Watch suppresses
+    /// the banner. The Watch fetches and signs on its own.
     ///
     /// A per-identity mute does not apply here. Muting silences ordinary DM
-    /// banners; Allow Access still posts. Global Off silences this too.
+    /// banners; Allow Access still posts unless Approvals on Watch or global
+    /// Off says otherwise.
     private func postApprovalNotification(npub: String, dm: DecryptedDM, challenge: ProofApprovalService.ProofChallenge) {
         guard NostrNotificationPreferences.shouldPostBanner(
             .approval,
             mode: notificationMode,
-            actorMuted: NostrNotificationPreferences.isMuted(npub: npub)
+            actorMuted: NostrNotificationPreferences.isMuted(npub: npub),
+            approvalsOnWatch: WatchifierPreferences.approvalsOnWatchEnabled()
         ) else { return }
 
-        // One banner per nonce, deduped in our own state — see
-        // postedApprovalTokens. The courier's twin encodings both land here;
-        // the second insert fails and is suppressed. Record only tokens we
-        // actually post, so global Off (returned above) never consumes the
-        // nonce. Log both branches (event id only, never the token) so a live
-        // test can distinguish "collapsed a twin" from "two genuinely different
-        // approvals" without leaking the approval secret.
-        guard postedApprovalTokens.insert(challenge.nonce) else {
-            TrafficLogger.shared.log(.inbound, label: "Approval Dedup",
-                                     detail: "\(npub.prefix(12))… suppressed twin approval event=\(dm.rawEventId.prefix(8))…")
-            return
-        }
         TrafficLogger.shared.log(.inbound, label: "Approval Post",
                                  detail: "\(npub.prefix(12))… posted approval event=\(dm.rawEventId.prefix(8))…")
 

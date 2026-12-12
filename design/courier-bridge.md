@@ -5,14 +5,17 @@ guidance escalated as pricing-studio#138 (origin excalibur-mcp#256, context
 excalibur-mcp#255). Studio-side wake recognition + device-token retention +
 Accept-requires-unlock landed with pricing-studio#139
 (`CourierBridgeWake`, `CourierBridgeTokenStore`, `ProofApprovalService.makeCategory`).
-The patron-operated Bridge process and independent watchOS app targets remain
-to build.
+The two-component path is `tollbooth-watchifier` plus an independent watchOS
+app. The watch source lives in `PricingStudioWatch/` and is not embedded in
+the iOS archive. The iPhone HTTPS client is `WatchifierClient`. CloudKit
+peer-wake (`InboxSignalService`) and the iPhone-to-Watch mirror workarounds
+are retired.
 
 **Problem.** A proof-request DM that arrives while Pricing Studio is
 backgrounded or terminated does not reliably surface an Apple Watch
-Accept/Reject. The current path depends on an on-device relay listener (or a
-foregrounded peer device writing an InboxSignal CloudKit marker). That path
-cannot be the always-on answer.
+Accept/Reject. An on-device relay listener cannot be the always-on answer,
+and neither can a CloudKit marker written by another device that happens to
+be awake.
 
 **Goal.** Wake a sleeping iPhone and/or independent watchOS app for Secure
 Courier npub-proof consent without putting Operators on the push path and
@@ -105,30 +108,47 @@ patron.
 
 | Existing piece | Role after Bridge |
 |---|---|
-| Foreground relay subscriptions | Unchanged — live chat and immediate banners while Studio is open. |
-| `InboxSignalService` (CloudKit peer wake) | Remains a *best-effort multi-device* helper when one of the patron's devices is already foregrounded. Not the always-on path; must not block Bridge work. |
-| `BGAppRefreshTask` drain | Remains opportunistic catch-up. Not real-time wake. |
-| Local `UNNotification` Wrist Approval category | Stays the UX for Approve/Reject once the device has the payload. |
+| Foreground relay subscriptions | Unchanged — live chat and in-app unread while Studio is open. |
+| `InboxSignalService` (CloudKit peer wake) | Removed. It was a best-effort helper that mirrored a padlock onto the Watch. |
+| iPhone-to-Watch notification mirroring, twin-hold, and wake-banner cleanup | Removed. The Watch is its own app. |
+| `BGAppRefreshTask` drain | Remains opportunistic catch-up on the iPhone. Not real-time wake, and not the Watch path. |
+| Local `UNNotification` Allow Access category on iPhone | Stays the iPhone UX once that device has the payload. Suppressed when Approvals on Watch is on. |
 | Operator MCP / Secure Courier tools | Unchanged. Operators still publish challenges; they never learn device tokens. |
 
 ---
 
-## 4. Verify before building — watchOS independence
+## 4. Watch topology — independent app, HTTPS ciphertext
 
 watchOS has supported independent apps holding **their own APNs tokens**
-since watchOS 6. If current Apple documentation still confirms this at
-implementation time, the bridge can push the Watch **directly**, and the
-iPhone leaves the critical path entirely — the cleanest topology, and it
-dissolves §1.2 rather than working around it.
+since watchOS 6. The bridge pushes the Watch **directly**. The iPhone is
+not on that path, which dissolves §1.2.
 
-**Confirm against current Apple documentation before committing code.**
-Background execution and watch-independence rules have moved repeatedly.
-Stated here as the preferred direction, not an established fact frozen in
-this doc.
+watchOS [TN3135](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos)
+blocks a raw relay WebSocket. The watch therefore does not run
+`RelaySubscriptionManager`. It asks `tollbooth-watchifier` over HTTPS:
 
-PricingStudioCore already declares `.watchOS(.v10)` so shared pure logic
-(CourierPayload, ProofApprovalService, this doctrine) can ship into a Watch
-target without reimplementation.
+1. `POST /register` — this Watch's APNs token, NIP-98 signed by the Patron.
+2. On a content-free APNs wake, or when the app is foregrounded,
+   `GET /pending` returns raw kind-1059 ciphertext.
+3. The Watch decrypts and checks provenance **on device**
+   (`DPYCAuthKit` + `ProofApprovalService.classify` + #243).
+4. A signed NIP-59 reply goes out with `POST /publish`.
+
+`WatchifierClient` is that HTTPS client. `WatchConnectivity` is not a
+dependency. The watch source tree is `PricingStudioWatch/` and stays out of
+the iOS Release archive until the Watch App ID and App Store profile exist.
+
+PricingStudioCore declares `.watchOS(.v10)` and `.iOS(.v17)` so the client,
+`CourierPayload`, `ProofApprovalService`, and this doctrine ship into both
+targets.
+
+### Optional approval-only outer tag
+
+A kind-1059 approval wrap may carry an outer tag
+`["t", "dpyc-approval"]` (`CourierBridgeDoctrine.approvalOnlyOuterTag`).
+The rumor stays encrypted. The tag lets a bridge wake only for approvals.
+Operators may omit it. A wrap without the tag is still a wrap; the device
+classifies after decrypt.
 
 ---
 
@@ -139,9 +159,9 @@ changes:
 
 | # | Piece | Home | Notes |
 |---|---|---|---|
-| 1 | **Courier Bridge** | New repo (companion infrastructure) | Patron-operated relay watcher + push sender. The substantial piece. Holds npub→token map; sends content-free wakes. |
-| 2 | **Wake handling in Studio** | This repo (`tollbooth-pricing-studio`) | Receive content-free push → connect → fetch → classify via `ProofApprovalService` → render per Proof-Request Trust Verdict. |
-| 3 | **Independent watchOS app** | This repo (new target) | Own APNs token, actionable Accept/Reject category, `.timeSensitive` interruption level, remaining-validity display. Minimal surface: wake, fetch one DM, render provenance, sign one reply. |
+| 1 | **tollbooth-watchifier** | Companion repo | Patron-operated relay watcher + APNs sender + HTTPS ciphertext relay. Holds npub→token map. Sends content-free wakes. Serves `GET /pending` and `POST /publish`. |
+| 2 | **iPhone wake handling** | This repo | Receive content-free push → drain relays → classify via `ProofApprovalService` → render per Proof-Request Trust Verdict. Approvals on Watch suppresses the iPhone Allow Access banner. |
+| 3 | **Independent watchOS app** | `PricingStudioWatch/` (not yet an Xcode target) | Own APNs token, `courier-proof-approval` category (Approve requires unlock, Reject is destructive), expiry countdown. Wake, `GET /pending`, decrypt, provenance, sign one NIP-59 reply, `POST /publish`. No DM chat. |
 
 A minimal Nostr Watch app is a reasonable scope for item 3: it makes the
 Watch a first-class DPYC approval surface rather than a mirror of the phone.
@@ -172,8 +192,8 @@ quietly reverse them:
 2. Wake uses **APNs**; there is no Nostr-native device wake.
 3. The bridge is **patron-operated**; Operators never hold device tokens.
 4. Wake pushes are **content-free** (no identity, scope, npub, or challenge body).
-5. Payload fetch + provenance rendering happen **on device** after wake.
-6. Preferred Watch topology is an **independent watchOS app** with its own token (verify at build time).
+5. Decrypt and provenance verification happen **on device**. The watch fetches kind-1059 ciphertext and publishes signed replies over **HTTPS** via `tollbooth-watchifier` (watchOS TN3135 blocks a raw relay WebSocket). An optional `["t", "dpyc-approval"]` outer tag may mark an approval wrap.
+6. Preferred Watch topology is an **independent watchOS app** with its own token. No `WatchConnectivity`.
 7. **Reject** may complete locked; **Accept** requires unlock.
 
 ---
@@ -186,5 +206,5 @@ quietly reverse them:
   is foregrounded).
 - Related product surface: Wrist Approval wire contract
   (`LocalPackages/DPYCAuthKit/.../WristApproval/`),
-  `ProofApprovalService`, `InboxSignalService`, `DMPollingService`.
+  `ProofApprovalService`, `DMPollingService`, `WatchifierClient`.
 - Provenance UX: Proof-Request Trust Verdict / excalibur-mcp#243.

@@ -81,11 +81,14 @@ Real-time inspector for all MCP, HTTP, and Nostr relay traffic. Nostr events hid
 
 ### Wrist Approval wake path (design)
 
-Foreground relay subscriptions and the CloudKit `InboxSignal` peer-wake are
-not always-on. Sleeping devices need APNs. The corrected architecture is a
-**patron-operated Courier Bridge** plus an independent watchOS app — see
-[`design/courier-bridge.md`](design/courier-bridge.md). Operators never hold
-device tokens; wake pushes are content-free.
+Foreground relay subscriptions deliver live chat while Studio is open.
+Sleeping devices need APNs. The Watch is an independent app: it fetches
+kind-1059 ciphertext and publishes signed replies over HTTPS through
+[tollbooth-watchifier](https://github.com/lonniev/tollbooth-watchifier)
+(watchOS cannot hold a relay WebSocket). See
+[`design/courier-bridge.md`](design/courier-bridge.md). The iPhone does not
+mirror approvals onto the Watch. Operators never hold device tokens; wake
+pushes are content-free.
 
 ## Architecture
 

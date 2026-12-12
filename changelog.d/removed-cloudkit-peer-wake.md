@@ -1,0 +1,1 @@
+- The iPhone no longer mirrors Allow Access through CloudKit peer wakes, twin-hold banners, or wake-push cleanup. Live chat, in-app unread, and in-app Allow Access stay. The Watch handles its own approvals.

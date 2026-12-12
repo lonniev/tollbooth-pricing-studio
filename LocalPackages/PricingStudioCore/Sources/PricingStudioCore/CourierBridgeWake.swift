@@ -11,12 +11,13 @@ import Foundation
 /// Doctrine constraints (see `CourierBridgeDoctrine` / `design/courier-bridge.md`):
 /// - Wake pushes carry nothing but "connect now."
 /// - Operators never hold device tokens; only the patron's bridge does.
-/// - After wake, the device itself fetches the real payload from relays.
+/// - After wake, the device opens the ciphertext itself. The iPhone drains
+///   relays. watchOS cannot open a relay WebSocket (TN3135); the watch
+///   fetches kind-1059 ciphertext over HTTPS via tollbooth-watchifier.
 public enum CourierBridgeWake: Sendable {
 
     /// Stable custom data key the Bridge puts in the APNs payload root (or under
-    /// `aps`) so the app can distinguish a Bridge wake from CloudKit InboxSignal
-    /// pushes and ordinary silent system traffic.
+    /// `aps`) so the app can distinguish a Bridge wake from other pushes.
     public static let payloadTypeKey = "courier_bridge"
 
     /// Only lawful value for `payloadTypeKey`. Anything else is not a Bridge wake.

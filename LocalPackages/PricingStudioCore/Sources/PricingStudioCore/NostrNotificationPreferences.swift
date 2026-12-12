@@ -90,11 +90,20 @@ public enum NostrNotificationPreferences {
     /// Global Off silences traffic and approvals. Approvals Only posts
     /// approvals and suppresses traffic. A per-identity mute suppresses
     /// traffic only — Allow Access still posts, in every mode except Off.
+    ///
+    /// `approvalsOnWatch` is the iPhone/iPad switch that hands Allow Access
+    /// to the independent watchOS app. When it is true, this device does not
+    /// post Allow Access banners. Ordinary DM banners keep the mode and mute
+    /// rules. The default is false, so existing callers are unchanged.
     public static func shouldPostBanner(
         _ kind: BannerKind,
         mode: Mode,
-        actorMuted: Bool
+        actorMuted: Bool,
+        approvalsOnWatch: Bool = false
     ) -> Bool {
+        if kind == .approval, approvalsOnWatch {
+            return false
+        }
         switch mode {
         case .off:
             return false
