@@ -140,8 +140,7 @@ final class WatchApprovalCenter: ObservableObject {
         status = "Rejected."
     }
 
-    func handleNotification(action: String, userInfo: [AnyHashable: Any]) async {
-        guard let request = ProofApprovalService.ApprovalRequest(userInfo: userInfo) else { return }
+    func handleNotification(action: String, request: ProofApprovalService.ApprovalRequest) async {
         if let item = items.first(where: { $0.eventId == request.eventId }) {
             if action == ProofApprovalService.approveActionId {
                 await approve(item)
