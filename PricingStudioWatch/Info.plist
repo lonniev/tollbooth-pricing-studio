@@ -22,13 +22,19 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>WKApplication</key>
 	<true/>
+	<!--
+	  Embedded in the iOS app's Watch folder so one TestFlight build ships
+	  both. WKRunsIndependentlyOfCompanionApp keeps runtime independent:
+	  no WatchConnectivity. watchOS TN3135 blocks a raw relay WebSocket,
+	  so this app talks to tollbooth-watchifier over HTTPS.
+	  CFBundleShortVersionString and CFBundleVersion must match the iOS
+	  app. Both expand MARKETING_VERSION and CURRENT_PROJECT_VERSION,
+	  which testflight.yml sets on the archive for every target.
+	-->
+	<key>WKCompanionAppBundleIdentifier</key>
+	<string>com.tollbooth.dpyc.PricingStudio</string>
 	<key>WKRunsIndependentlyOfCompanionApp</key>
 	<true/>
-	<!--
-	  Independent watchOS app. It is not embedded in the iOS PricingStudio
-	  target. watchOS TN3135 blocks a raw relay WebSocket, so this app talks
-	  to tollbooth-watchifier over HTTPS.
-	-->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>

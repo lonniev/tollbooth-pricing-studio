@@ -477,8 +477,10 @@ struct ContentView: View {
                 }
             }
             // Wrist Approval prerequisite: nsecs must be readable while the
-            // iPhone is locked (watch-tap approvals). Foreground-only — the
-            // re-save that changes accessibility needs the device unlocked.
+            // iPhone is locked, and the Watch reads them from the shared
+            // Keychain group. Foreground-only — the re-save that moves a
+            // pre-sharing key, and the one that fixes accessibility, both
+            // need the device unlocked.
             KeychainService.ensureNsecAccessibility()
             // OpenRouter cutover: drop legacy Anthropic/xAI keys once.
             KeychainService.migrateLegacyProviderAPIKeysIfNeeded()

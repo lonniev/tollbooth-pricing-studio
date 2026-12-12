@@ -77,6 +77,10 @@ final class WatchifierPreferencesTests: XCTestCase {
             WatchifierEnvironment.sandbox.defaultBridgeURLString,
             WatchifierPreferences.sandboxBridgeURLString
         )
+        XCTAssertEqual(
+            WatchifierPreferences.productionBridgeURLString,
+            "https://watchifier.tollbooth-dpyc.com"
+        )
     }
 
     private func makeDefaults() -> UserDefaults {

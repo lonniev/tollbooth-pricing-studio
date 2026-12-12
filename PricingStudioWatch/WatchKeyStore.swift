@@ -1,5 +1,6 @@
 import DPYCAuthKit
 import Foundation
+import PricingStudioCore
 import Security
 
 /// Patron keys the Watch can sign with.
@@ -12,8 +13,9 @@ import Security
 enum WatchKeyStore {
 
     static let nsecService = "com.tollbooth.dpyc.PricingStudio.nsec"
-    /// Team `JHPQNMW73Z` plus the shared group named in the entitlements.
-    static let accessGroup = "JHPQNMW73Z.com.tollbooth.dpyc.PricingStudio.shared"
+    /// Same group `KeychainService` writes. Team `JHPQNMW73Z` plus the
+    /// suffix named in both entitlements files.
+    static let accessGroup = PatronKeychain.sharedAccessGroup
 
     struct Identity: Equatable, Sendable {
         let npub: String

@@ -11,6 +11,8 @@
   <dict>
     <key>com.tollbooth.dpyc.PricingStudio</key>
     <string>PricingStudio AppStore</string>
+    <key>com.tollbooth.dpyc.PricingStudio.watchkitapp</key>
+    <string>PricingStudio Watch AppStore</string>
   </dict>
   <key>signingStyle</key>
   <string>manual</string>

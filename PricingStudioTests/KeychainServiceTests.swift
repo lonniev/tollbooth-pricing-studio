@@ -18,8 +18,8 @@ final class KeychainServiceTests: XCTestCase {
         super.tearDown()
     }
 
-    private func nsecItemAttributes() -> [String: Any]? {
-        let query: [String: Any] = [
+    private func nsecItemAttributes(accessGroup: String = KeychainService.sharedNsecAccessGroup) -> [String: Any]? {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: nsecService,
             kSecAttrAccount as String: npub,
@@ -27,32 +27,22 @@ final class KeychainServiceTests: XCTestCase {
             kSecReturnAttributes as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
+        query[kSecAttrAccessGroup as String] = accessGroup
         var result: AnyObject?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
         return result as? [String: Any]
-    }
-
-    /// Plant an item the way pre-sync builds stored it: a device-local,
-    /// ThisDeviceOnly record.
-    private func plantLegacyItem() {
-        let add: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: nsecService,
-            kSecAttrAccount as String: npub,
-            kSecValueData as String: Data(nsec.utf8),
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        ]
-        XCTAssertEqual(SecItemAdd(add as CFDictionary, nil), errSecSuccess)
     }
 
     func testSaveStoresSynchronizableAfterFirstUnlock() throws {
         try KeychainService.saveNsec(nsec, forNpub: npub)
 
         let attrs = try XCTUnwrap(nsecItemAttributes())
+        XCTAssertEqual(attrs[kSecAttrAccessGroup as String] as? String, KeychainService.sharedNsecAccessGroup)
         XCTAssertEqual(attrs[kSecAttrAccessible as String] as? String,
                        kSecAttrAccessibleAfterFirstUnlock as String)
         XCTAssertEqual((attrs[kSecAttrSynchronizable as String] as? NSNumber)?.boolValue, true)
         XCTAssertEqual(KeychainService.loadNsec(forNpub: npub), nsec)
+        XCTAssertNil(nsecItemAttributes(accessGroup: KeychainService.legacyNsecAccessGroup))
     }
 
     func testLoadAndDeleteReachLegacyLocalItems() {
@@ -70,7 +60,7 @@ final class KeychainServiceTests: XCTestCase {
 
         try KeychainService.saveNsec(nsec, forNpub: npub)
 
-        let query: [String: Any] = [
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: nsecService,
             kSecAttrAccount as String: npub,
@@ -78,11 +68,15 @@ final class KeychainServiceTests: XCTestCase {
             kSecReturnAttributes as String: true,
             kSecMatchLimit as String: kSecMatchLimitAll,
         ]
+        query[kSecAttrAccessGroup as String] = KeychainService.sharedNsecAccessGroup
         var result: AnyObject?
         XCTAssertEqual(SecItemCopyMatching(query as CFDictionary, &result), errSecSuccess)
         let items = try XCTUnwrap(result as? [[String: Any]])
         XCTAssertEqual(items.count, 1, "re-save must replace the legacy item, not shadow it")
+        XCTAssertEqual(items[0][kSecAttrAccessGroup as String] as? String, KeychainService.sharedNsecAccessGroup)
         XCTAssertEqual((items[0][kSecAttrSynchronizable as String] as? NSNumber)?.boolValue, true)
+        XCTAssertNil(nsecItemAttributes(accessGroup: KeychainService.legacyNsecAccessGroup),
+                     "the private-group copy is removed once the shared copy is in place")
     }
 
     @MainActor
@@ -95,7 +89,9 @@ final class KeychainServiceTests: XCTestCase {
         XCTAssertEqual(attrs[kSecAttrAccessible as String] as? String,
                        kSecAttrAccessibleAfterFirstUnlock as String)
         XCTAssertEqual((attrs[kSecAttrSynchronizable as String] as? NSNumber)?.boolValue, true)
+        XCTAssertEqual(attrs[kSecAttrAccessGroup as String] as? String, KeychainService.sharedNsecAccessGroup)
         XCTAssertEqual(KeychainService.loadNsec(forNpub: npub), nsec, "value survives migration")
+        XCTAssertNil(nsecItemAttributes(accessGroup: KeychainService.legacyNsecAccessGroup))
     }
 
     @MainActor
@@ -109,6 +105,85 @@ final class KeychainServiceTests: XCTestCase {
         XCTAssertEqual(before[kSecAttrModificationDate as String] as? Date,
                        after[kSecAttrModificationDate as String] as? Date,
                        "already-correct items must not be rewritten")
+    }
+
+    // MARK: - Shared group (Watch reads this; the iPhone writes it)
+
+    func testSaveWritesSharedGroupAndLoadReadsIt() throws {
+        try KeychainService.saveNsec(nsec, forNpub: npub)
+
+        XCTAssertEqual(
+            nsecItemAttributes()?[kSecAttrAccessGroup as String] as? String,
+            KeychainService.sharedNsecAccessGroup
+        )
+        XCTAssertEqual(KeychainService.loadNsec(forNpub: npub), nsec)
+    }
+
+    func testLoadFallsBackToLegacyGroupBeforeMigration() {
+        plantLegacyItem(accessGroup: KeychainService.legacyNsecAccessGroup)
+
+        XCTAssertNil(nsecItemAttributes())
+        XCTAssertEqual(KeychainService.loadNsec(forNpub: npub), nsec,
+                       "a key saved before Keychain Sharing must still load")
+    }
+
+    func testMigrationCopiesLegacyItemThenRemovesPrivateCopy() throws {
+        let legacyValue = nsec + "-legacy"
+        plantLegacyItem(accessGroup: KeychainService.legacyNsecAccessGroup, value: legacyValue)
+
+        KeychainService.migrateNsecsToSharedAccessGroup()
+
+        let attrs = try XCTUnwrap(nsecItemAttributes())
+        XCTAssertEqual(attrs[kSecAttrAccessGroup as String] as? String, KeychainService.sharedNsecAccessGroup)
+        XCTAssertEqual(KeychainService.loadNsec(forNpub: npub), legacyValue)
+        XCTAssertNil(nsecItemAttributes(accessGroup: KeychainService.legacyNsecAccessGroup),
+                     "private copy is removed only after the shared copy reads back")
+    }
+
+    func testMigrationKeepsBothCopiesWhenValuesDiffer() {
+        let sharedValue = nsec + "-shared"
+        let legacyValue = nsec + "-legacy"
+        plantLegacyItem(accessGroup: KeychainService.sharedNsecAccessGroup, value: sharedValue,
+                        accessible: kSecAttrAccessibleAfterFirstUnlock, synchronizable: true)
+        plantLegacyItem(accessGroup: KeychainService.legacyNsecAccessGroup, value: legacyValue)
+
+        KeychainService.migrateNsecsToSharedAccessGroup()
+
+        XCTAssertEqual(KeychainService.loadNsec(forNpub: npub), sharedValue,
+                       "the shared value wins when both groups already have a key")
+        XCTAssertNotNil(nsecItemAttributes(accessGroup: KeychainService.legacyNsecAccessGroup),
+                        "a different private value is not deleted")
+    }
+
+    /// Plant an item the way pre-sync builds stored it, optionally in a
+    /// named access group. `nil` uses the default group, which is the iOS
+    /// application-identifier while that group is first in the entitlement.
+    private func plantLegacyItem(
+        accessGroup: String? = nil,
+        value: String? = nil,
+        accessible: CFString = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        synchronizable: Bool = false
+    ) {
+        let payload = value ?? nsec
+        var add: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: nsecService,
+            kSecAttrAccount as String: npub,
+            kSecValueData as String: Data(payload.utf8),
+            kSecAttrAccessible as String: accessible,
+        ]
+        if synchronizable {
+            add[kSecAttrSynchronizable as String] = kCFBooleanTrue as Any
+        }
+        if let accessGroup {
+            add[kSecAttrAccessGroup as String] = accessGroup
+        }
+        var wipe = add
+        wipe.removeValue(forKey: kSecValueData as String)
+        wipe.removeValue(forKey: kSecAttrAccessible as String)
+        wipe[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny
+        SecItemDelete(wipe as CFDictionary)
+        XCTAssertEqual(SecItemAdd(add as CFDictionary, nil), errSecSuccess, "plant failed for group \(accessGroup ?? "default")")
     }
 
     // MARK: - OpenRouter key + legacy Anthropic/xAI migration (issue #161)

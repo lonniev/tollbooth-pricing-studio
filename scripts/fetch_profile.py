@@ -4,6 +4,10 @@ Used by testflight.yml at build time so the pipeline always signs with the
 CURRENT profile — a capability change followed by provision_capabilities.py takes
 effect on the next build with no secret rotation. Writes the decoded
 .mobileprovision to --out.
+
+The TestFlight job calls this once per profile. The iOS app uses
+"PricingStudio AppStore" and the embedded Watch app uses
+"PricingStudio Watch AppStore".
 """
 
 from __future__ import annotations

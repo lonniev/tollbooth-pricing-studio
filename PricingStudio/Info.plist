@@ -34,8 +34,8 @@
 	  registered BGAppRefreshTask identifier must be listed here.
 	  `remote-notification` lets the patron-operated Courier Bridge
 	  content-free APNs wake drain relays while this iPhone is backgrounded
-	  (pricing-studio#139). The independent watchOS app is a separate
-	  target and is not part of this iOS archive.
+	  (pricing-studio#139). The watchOS app is embedded for TestFlight and
+	  still runs on its own: no WatchConnectivity, its own APNs token.
 	-->
 	<key>UIBackgroundModes</key>
 	<array>

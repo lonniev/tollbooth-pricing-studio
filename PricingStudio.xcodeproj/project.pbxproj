@@ -214,6 +214,15 @@
 		RCVR000100000000000000B1 /* RecoverPaymentSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = RCVR000100000000000000A1 /* RecoverPaymentSheet.swift */; };
 		SCUR000100000000000000B1 /* SecureCourierSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = SCUR000100000000000000A1 /* SecureCourierSheet.swift */; };
 		RCS0000100000000000000B1 /* RotateCredentialSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = RCS0000100000000000000A1 /* RotateCredentialSheet.swift */; };
+		WK0000010000000000000111 /* PricingStudioWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = WK0000010000000000000011 /* PricingStudioWatchApp.swift */; };
+		WK0000010000000000000112 /* WatchAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = WK0000010000000000000012 /* WatchAppDelegate.swift */; };
+		WK0000010000000000000113 /* WatchApprovalCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = WK0000010000000000000013 /* WatchApprovalCenter.swift */; };
+		WK0000010000000000000114 /* WatchApprovalQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = WK0000010000000000000014 /* WatchApprovalQueueView.swift */; };
+		WK0000010000000000000115 /* WatchKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = WK0000010000000000000015 /* WatchKeyStore.swift */; };
+		WK0000010000000000000116 /* WatchNIP98.swift in Sources */ = {isa = PBXBuildFile; fileRef = WK0000010000000000000016 /* WatchNIP98.swift */; };
+		WK0000010000000000000121 /* PricingStudioCore in Frameworks */ = {isa = PBXBuildFile; productRef = WK0000010000000000000141 /* PricingStudioCore */; };
+		WK0000010000000000000122 /* DPYCAuthKit in Frameworks */ = {isa = PBXBuildFile; productRef = WK0000010000000000000142 /* DPYCAuthKit */; };
+		WK0000010000000000000130 /* PricingStudioWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = WK00000100000000000000FF /* PricingStudioWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -238,7 +247,28 @@
 			remoteGlobalIDString = AA000001000000000000005A;
 			remoteInfo = PricingStudio;
 		};
+		WK0000010000000000000D30 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA000001000000000000006A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = WK000001000000000000005A;
+			remoteInfo = PricingStudioWatch;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		WK000001000000000000003E /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				WK0000010000000000000130 /* PricingStudioWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		E5C0000400000000000000A1 /* EscrowLinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EscrowLinkTests.swift; sourceTree = "<group>"; };
@@ -446,6 +476,16 @@
 		RCVR000100000000000000A1 /* RecoverPaymentSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoverPaymentSheet.swift; sourceTree = "<group>"; };
 		SCUR000100000000000000A1 /* SecureCourierSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureCourierSheet.swift; sourceTree = "<group>"; };
 		RCS0000100000000000000A1 /* RotateCredentialSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RotateCredentialSheet.swift; sourceTree = "<group>"; };
+		WK0000010000000000000011 /* PricingStudioWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PricingStudioWatchApp.swift; sourceTree = "<group>"; };
+		WK0000010000000000000012 /* WatchAppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchAppDelegate.swift; sourceTree = "<group>"; };
+		WK0000010000000000000013 /* WatchApprovalCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchApprovalCenter.swift; sourceTree = "<group>"; };
+		WK0000010000000000000014 /* WatchApprovalQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchApprovalQueueView.swift; sourceTree = "<group>"; };
+		WK0000010000000000000015 /* WatchKeyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchKeyStore.swift; sourceTree = "<group>"; };
+		WK0000010000000000000016 /* WatchNIP98.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchNIP98.swift; sourceTree = "<group>"; };
+		WK0000010000000000000017 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		WK0000010000000000000018 /* PricingStudioWatch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PricingStudioWatch.entitlements; sourceTree = "<group>"; };
+		WK0000010000000000000019 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
+		WK00000100000000000000FF /* PricingStudioWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PricingStudioWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -498,6 +538,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		WK000001000000000000003A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				WK0000010000000000000121 /* PricingStudioCore in Frameworks */,
+				WK0000010000000000000122 /* DPYCAuthKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -505,6 +554,7 @@
 			isa = PBXGroup;
 			children = (
 				AA000001000000000000004B /* PricingStudio */,
+				WK000001000000000000004B /* PricingStudioWatch */,
 				AA0000010000000000000D10 /* PricingStudioTests */,
 				BB0000010000000000000E10 /* PricingStudioUITests */,
 				CC0000010000000000000E10 /* PricingStudioBDDTests */,
@@ -535,6 +585,7 @@
 			isa = PBXGroup;
 			children = (
 				AA00000100000000000000FF /* PricingStudio.app */,
+				WK00000100000000000000FF /* PricingStudioWatch.app */,
 				AA0000010000000000000DFF /* PricingStudioTests.xctest */,
 				BB00000100000000000E1FF /* PricingStudioUITests.xctest */,
 				CC00000100000000000E1FF /* PricingStudioBDDTests.xctest */,
@@ -849,6 +900,22 @@
 			path = Features;
 			sourceTree = "<group>";
 		};
+		WK000001000000000000004B /* PricingStudioWatch */ = {
+			isa = PBXGroup;
+			children = (
+				WK0000010000000000000011 /* PricingStudioWatchApp.swift */,
+				WK0000010000000000000012 /* WatchAppDelegate.swift */,
+				WK0000010000000000000013 /* WatchApprovalCenter.swift */,
+				WK0000010000000000000014 /* WatchApprovalQueueView.swift */,
+				WK0000010000000000000015 /* WatchKeyStore.swift */,
+				WK0000010000000000000016 /* WatchNIP98.swift */,
+				WK0000010000000000000017 /* Info.plist */,
+				WK0000010000000000000018 /* PricingStudioWatch.entitlements */,
+				WK0000010000000000000019 /* README.md */,
+			);
+			path = PricingStudioWatch;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -860,10 +927,12 @@
 				AA000001000000000000003B /* Sources */,
 				AA000001000000000000003A /* Frameworks */,
 				AA000001000000000000003C /* Resources */,
+				WK000001000000000000003E /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				WK0000010000000000000D31 /* PBXTargetDependency */,
 			);
 			name = PricingStudio;
 			packageProductDependencies = (
@@ -933,6 +1002,26 @@
 			productReference = CC00000100000000000E1FF /* PricingStudioBDDTests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		WK000001000000000000005A /* PricingStudioWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = WK000001000000000000007B /* Build configuration list for PBXNativeTarget "PricingStudioWatch" */;
+			buildPhases = (
+				WK000001000000000000003B /* Sources */,
+				WK000001000000000000003A /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PricingStudioWatch;
+			packageProductDependencies = (
+				WK0000010000000000000141 /* PricingStudioCore */,
+				WK0000010000000000000142 /* DPYCAuthKit */,
+			);
+			productName = PricingStudioWatch;
+			productReference = WK00000100000000000000FF /* PricingStudioWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -945,6 +1034,9 @@
 				TargetAttributes = {
 					AA000001000000000000005A = {
 						CreatedOnToolsVersion = 16.2;
+					};
+					WK000001000000000000005A = {
+						CreatedOnToolsVersion = 26.0;
 					};
 					AA0000010000000000000D20 = {
 						CreatedOnToolsVersion = 16.2;
@@ -985,6 +1077,7 @@
 			projectRoot = "";
 			targets = (
 				AA000001000000000000005A /* PricingStudio */,
+				WK000001000000000000005A /* PricingStudioWatch */,
 				AA0000010000000000000D20 /* PricingStudioTests */,
 				BB0000010000000000000E5A /* PricingStudioUITests */,
 				CC0000010000000000000E5A /* PricingStudioBDDTests */,
@@ -1257,6 +1350,19 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		WK000001000000000000003B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				WK0000010000000000000111 /* PricingStudioWatchApp.swift in Sources */,
+				WK0000010000000000000112 /* WatchAppDelegate.swift in Sources */,
+				WK0000010000000000000113 /* WatchApprovalCenter.swift in Sources */,
+				WK0000010000000000000114 /* WatchApprovalQueueView.swift in Sources */,
+				WK0000010000000000000115 /* WatchKeyStore.swift in Sources */,
+				WK0000010000000000000116 /* WatchNIP98.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -1274,6 +1380,11 @@
 			isa = PBXTargetDependency;
 			target = AA000001000000000000005A /* PricingStudio */;
 			targetProxy = CC0000010000000000000E30 /* PBXContainerItemProxy */;
+		};
+		WK0000010000000000000D31 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = WK000001000000000000005A /* PricingStudioWatch */;
+			targetProxy = WK0000010000000000000D30 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1590,6 +1701,66 @@
 			};
 			name = Release;
 		};
+		WK000001000000000000008C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = PricingStudioWatch/PricingStudioWatch.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = JHPQNMW73Z;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PricingStudioWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.23.4;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tollbooth.dpyc.PricingStudio.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = targeted;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		WK000001000000000000008D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = PricingStudioWatch/PricingStudioWatch.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Distribution";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = JHPQNMW73Z;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PricingStudioWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.23.4;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tollbooth.dpyc.PricingStudio.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "PricingStudio Watch AppStore";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = targeted;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1634,6 +1805,15 @@
 			buildConfigurations = (
 				CC0000010000000000000E8C /* Debug */,
 				CC0000010000000000000E8D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		WK000001000000000000007B /* Build configuration list for PBXNativeTarget "PricingStudioWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				WK000001000000000000008C /* Debug */,
+				WK000001000000000000008D /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -1706,6 +1886,16 @@
 			productName = DPYCAuthKit;
 		};
 		DD00000100000000AUTH0003 /* DPYCAuthKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DD00000100000000AUTH0001 /* XCLocalSwiftPackageReference "DPYCAuthKit" */;
+			productName = DPYCAuthKit;
+		};
+		WK0000010000000000000141 /* PricingStudioCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 14017D62938BBCC20479C1A4 /* XCLocalSwiftPackageReference "PricingStudioCore" */;
+			productName = PricingStudioCore;
+		};
+		WK0000010000000000000142 /* DPYCAuthKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = DD00000100000000AUTH0001 /* XCLocalSwiftPackageReference "DPYCAuthKit" */;
 			productName = DPYCAuthKit;
