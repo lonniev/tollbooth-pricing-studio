@@ -63,8 +63,9 @@ struct PricingStudioApp: App {
         .modelContainer(AppModelContainer.shared)
         .onChange(of: scenePhase) { _, phase in
             // Imports land while the app is away; fold them in on each return.
-            // Same moment, sweep any padlock wake pushes still sitting in
-            // Notification Center — the user is looking at the app now.
+            // Same moment, sweep any legacy padlock wake pushes still sitting
+            // in Notification Center. Local Allow Access banners are not
+            // pushes, so this does not take one the person is looking at.
             if phase == .active {
                 EntityDeduplicator.dedupeAll(in: AppModelContainer.shared.mainContext)
                 DMPollingService.shared.removeWakePushBanners()
@@ -192,12 +193,10 @@ class AppDelegate: NSObject, UIApplicationDelegate {
 
         TrafficLogger.shared.log(.inbound, label: "InboxSignal", detail: "push received (\(subscriptionID)); draining")
 
-        if let queryNote = note as? CKQueryNotification,
-           let eventId = queryNote.recordID?.recordName,
-           let npub = queryNote.recordFields?["npub"] as? String {
-            DMPollingService.shared.recordRemoteAnnouncement(npub: npub, eventId: eventId)
-        }
-
+        // The wake is silent (or, for a legacy alert subscription, about to
+        // be removed). Do not mark the event announced here: that used to
+        // keep the drain from posting Allow Access, and then the padlock
+        // removal left nothing on the wrist. The drain posts the one banner.
         Self.runWakeDrain(completionHandler: completionHandler)
     }
 

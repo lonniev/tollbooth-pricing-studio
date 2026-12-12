@@ -1,4 +1,5 @@
 import CloudKit
+import PricingStudioCore
 import XCTest
 @testable import PricingStudio
 
@@ -151,21 +152,18 @@ final class InboxSignalServiceTests: XCTestCase {
 
         XCTAssertEqual(database.savedSubscriptions.count, 1)
         let sub = try! XCTUnwrap(database.savedSubscriptions[0] as? CKQuerySubscription)
-        XCTAssertEqual(sub.subscriptionID, "inbox-signal-created-v2")
+        XCTAssertEqual(sub.subscriptionID, InboxSignalService.querySubscriptionID)
         XCTAssertEqual(sub.recordType, "InboxSignal")
         XCTAssertEqual(sub.querySubscriptionOptions, [.firesOnRecordCreation])
         let info = try! XCTUnwrap(sub.notificationInfo)
-        XCTAssertEqual(info.alertBody, "🔒 Secure Courier message", "Push carries no payload content")
-        XCTAssertEqual(info.shouldSendMutableContent, true)
-        XCTAssertEqual(info.shouldSendContentAvailable, true)
-        XCTAssertEqual(info.desiredKeys, ["npub"])
+        assertSilentWake(info)
 
         // Second call: flag set, no further saves.
         await service.ensureSubscription()
         XCTAssertEqual(database.savedSubscriptions.count, 1)
     }
 
-    func testQueryRefusalFallsBackToAlertZoneSubscription() async {
+    func testQueryRefusalFallsBackToSilentZoneSubscription() async {
         // Production's "attempting to create a subscription in a production
         // container" rejection surfaces as invalidArguments.
         database.querySubscriptionError = CKError(.invalidArguments)
@@ -174,12 +172,10 @@ final class InboxSignalServiceTests: XCTestCase {
 
         XCTAssertEqual(database.savedSubscriptions.count, 1)
         let sub = try! XCTUnwrap(database.savedSubscriptions[0] as? CKRecordZoneSubscription)
-        XCTAssertEqual(sub.subscriptionID, "inbox-signal-zone-v3")
+        XCTAssertEqual(sub.subscriptionID, InboxSignalService.zoneSubscriptionID)
         XCTAssertEqual(sub.zoneID, InboxSignalService.zoneID)
         let info = try! XCTUnwrap(sub.notificationInfo)
-        XCTAssertEqual(info.alertBody, "🔒 Secure Courier message", "Zone tier keeps the alert push")
-        XCTAssertEqual(info.shouldSendContentAvailable, true)
-        XCTAssertEqual(info.shouldSendMutableContent, true)
+        assertSilentWake(info)
 
         // Fallback success also latches the flag.
         await service.ensureSubscription()
@@ -194,17 +190,27 @@ final class InboxSignalServiceTests: XCTestCase {
 
         XCTAssertEqual(database.savedSubscriptions.count, 1)
         let sub = try! XCTUnwrap(database.savedSubscriptions[0] as? CKDatabaseSubscription)
-        XCTAssertEqual(sub.subscriptionID, "inbox-signal-db-v3")
+        XCTAssertEqual(sub.subscriptionID, InboxSignalService.databaseSubscriptionID)
         let info = try! XCTUnwrap(sub.notificationInfo)
-        XCTAssertEqual(info.shouldSendContentAvailable, true)
-        XCTAssertNil(info.alertBody, "Database-subscription pushes are silent wakes")
+        assertSilentWake(info)
+    }
+
+    /// Every tier copies SilentPeerWake: no padlock banner, no sound, no
+    /// record fields, content-available so the other device can drain.
+    private func assertSilentWake(_ info: CKSubscription.NotificationInfo) {
+        XCTAssertEqual(info.alertBody, SilentPeerWake.alertBody)
+        XCTAssertNil(info.alertBody, "A visible wake is the padlock that races Allow Access onto the Watch")
+        XCTAssertNil(info.soundName)
+        XCTAssertEqual(info.shouldSendContentAvailable, SilentPeerWake.contentAvailable)
+        XCTAssertEqual(info.shouldSendMutableContent, SilentPeerWake.mutableContent)
+        XCTAssertTrue(info.desiredKeys?.isEmpty ?? true)
     }
 
     func testEnsureRetiresSupersededSubscriptions() async {
         await service.ensureSubscription()
 
-        XCTAssertEqual(database.deletedSubscriptionIDs, ["inbox-signal-db-v2"],
-                       "Earlier ladder versions are cleaned up to avoid double pushes")
+        XCTAssertEqual(database.deletedSubscriptionIDs, InboxSignalService.retiredSubscriptionIDs,
+                       "Earlier alert subscriptions are deleted so the padlock stops arriving")
     }
 
     func testAllTiersRefusedLeavesFlagUnsetForRetry() async {
@@ -235,10 +241,16 @@ final class InboxSignalServiceTests: XCTestCase {
         XCTAssertTrue(database.savedSubscriptions.isEmpty)
     }
 
-    func testHandlerRecognizesAllLadderSubscriptionIDs() {
+    func testHandlerRecognizesSilentAndLegacySubscriptionIDs() {
+        XCTAssertTrue(InboxSignalService.knownSubscriptionIDs.contains(InboxSignalService.querySubscriptionID))
+        XCTAssertTrue(InboxSignalService.knownSubscriptionIDs.contains(InboxSignalService.zoneSubscriptionID))
+        XCTAssertTrue(InboxSignalService.knownSubscriptionIDs.contains(InboxSignalService.databaseSubscriptionID))
+        // A push from an alert subscription that has not been retired yet
+        // must still wake the drain. Ignoring it would drop the approval.
         XCTAssertTrue(InboxSignalService.knownSubscriptionIDs.contains("inbox-signal-created-v2"))
         XCTAssertTrue(InboxSignalService.knownSubscriptionIDs.contains("inbox-signal-zone-v3"))
         XCTAssertTrue(InboxSignalService.knownSubscriptionIDs.contains("inbox-signal-db-v3"))
+        XCTAssertTrue(InboxSignalService.knownSubscriptionIDs.contains("inbox-signal-db-v2"))
         XCTAssertFalse(InboxSignalService.knownSubscriptionIDs.contains("inbox-signal-created-v1"),
                        "The v1 TRUEPREDICATE subscription never existed server-side")
     }

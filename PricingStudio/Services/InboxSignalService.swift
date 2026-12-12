@@ -2,6 +2,7 @@ import CloudKit
 import DPYCAuthKit
 import Foundation
 import OSLog
+import PricingStudioCore
 
 private let logger = Logger(subsystem: "com.tollbooth.dpyc.PricingStudio", category: "InboxSignal")
 
@@ -44,15 +45,19 @@ extension CKContainer: InboxSignalAccountProvider {}
 /// CKQuerySubscription creation when the subscription type was never
 /// registered from a development-signed build ("attempting to create a
 /// subscription in a production container", FB22867235) — and this app has
-/// only ever shipped through TestFlight. And silent (content-available)
-/// pushes are throttled/deferred at iOS's whim, so an alert push matters.
-/// The ladder, best first:
-///   1. CKQuerySubscription — alert push with record details.
-///   2. CKRecordZoneSubscription on InboxSignalZone — alert push, no record
-///      details, but zone subscriptions are data-scoped, not schema-scoped,
-///      so Production allows runtime creation.
-///   3. CKDatabaseSubscription — silent wake, last resort; the drain it
-///      triggers posts the real DM notification locally.
+/// only ever shipped through TestFlight. The ladder, best first:
+///   1. CKQuerySubscription — silent content-available wake.
+///   2. CKRecordZoneSubscription on InboxSignalZone — same silent wake.
+///      Zone subscriptions are data-scoped, not schema-scoped, so Production
+///      allows runtime creation where it refuses query subscriptions.
+///   3. CKDatabaseSubscription — same silent wake, last resort.
+///
+/// Every tier is silent. A visible "🔒 Secure Courier message" alert mirrored
+/// to the Apple Watch beside the Allow Access banner the drain posts locally,
+/// and dismissing one often took the other. Silent pushes can be deferred by
+/// iOS; that is accepted, because the drain's own banner is the one that
+/// matters and a padlock must not race it. The drain removes any legacy
+/// alert that still arrives.
 @MainActor
 final class InboxSignalService {
 
@@ -60,16 +65,24 @@ final class InboxSignalService {
 
     static let recordType = "InboxSignal"
     static let zoneID = CKRecordZone.ID(zoneName: "InboxSignalZone", ownerName: CKCurrentUserDefaultName)
-    static let querySubscriptionID = "inbox-signal-created-v2"
-    static let zoneSubscriptionID = "inbox-signal-zone-v3"
-    static let databaseSubscriptionID = "inbox-signal-db-v3"
-    static let knownSubscriptionIDs: Set<String> = [
-        querySubscriptionID, zoneSubscriptionID, databaseSubscriptionID,
+    static let querySubscriptionID = "inbox-signal-created-v4"
+    static let zoneSubscriptionID = "inbox-signal-zone-v4"
+    static let databaseSubscriptionID = "inbox-signal-db-v4"
+    /// Alert subscriptions from earlier ladder versions. Still recognized so
+    /// a push that arrives before this launch retires them can drain. They
+    /// are deleted once a silent tier is in place.
+    static let retiredSubscriptionIDs = [
+        "inbox-signal-created-v2",
+        "inbox-signal-zone-v3",
+        "inbox-signal-db-v3",
+        "inbox-signal-db-v2",
     ]
-    /// Superseded subscriptions to clean up once a current tier is ensured,
-    /// so devices don't receive double pushes.
-    static let retiredSubscriptionIDs = ["inbox-signal-db-v2"]
-    static let subscriptionSavedKey = "inboxSignal.subscriptionSaved.v3"
+    static let knownSubscriptionIDs: Set<String> = Set([
+        querySubscriptionID, zoneSubscriptionID, databaseSubscriptionID,
+    ]).union(retiredSubscriptionIDs)
+    /// Bumped with the silent subscriptions so a device that already saved
+    /// the v3 alert ladder creates the silent one and retires the padlock.
+    static let subscriptionSavedKey = "inboxSignal.subscriptionSaved.v4"
 
     /// Live wraps arriving in the first moments of a subscription are the
     /// relay's historical backlog replay, not fresh traffic.
@@ -171,10 +184,10 @@ final class InboxSignalService {
     // MARK: - Subscription (RECEIVER side)
 
     /// Ensure this device holds a CloudKit subscription that turns another
-    /// device's marker write into a push here. Idempotent; safe to call on
-    /// every foreground start. Prefers the alert-carrying query subscription;
-    /// falls back to a silent database subscription when Production refuses
-    /// runtime query-subscription creation (see class doc).
+    /// device's marker write into a silent push here. Idempotent; safe to
+    /// call on every foreground start. Prefers the query subscription; falls
+    /// back down the ladder when Production refuses runtime creation (see
+    /// class doc). Every tier is a content-available wake with no alert.
     func ensureSubscription() async {
         guard !defaults.bool(forKey: Self.subscriptionSavedKey) else { return }
         if let until = unavailableUntil, Date() < until {
@@ -205,7 +218,7 @@ final class InboxSignalService {
         }
     }
 
-    /// Tier 1: alert push with the courier-redaction banner.
+    /// Tier 1: silent wake. No alert body, so nothing mirrors to the Watch.
     private func saveQuerySubscription() async -> Bool {
         let subscription = CKQuerySubscription(
             recordType: Self.recordType,
@@ -216,18 +229,11 @@ final class InboxSignalService {
             subscriptionID: Self.querySubscriptionID,
             options: [.firesOnRecordCreation]
         )
-        let info = CKSubscription.NotificationInfo()
-        // Courier-redaction style: the push itself never carries content.
-        info.alertBody = "🔒 Secure Courier message"
-        info.shouldSendMutableContent = true    // future NSE rewrite
-        info.shouldSendContentAvailable = true  // background drain wake
-        info.soundName = "default"
-        info.desiredKeys = ["npub"]
-        subscription.notificationInfo = info
+        subscription.notificationInfo = Self.silentWakeInfo()
 
         do {
             _ = try await database.save(subscription as CKSubscription)
-            TrafficLogger.shared.log(.inbound, label: "InboxSignal", detail: "CloudKit query subscription ensured")
+            TrafficLogger.shared.log(.inbound, label: "InboxSignal", detail: "CloudKit query subscription ensured (silent wake)")
             return true
         } catch let error as CKError where error.code == .serverRejectedRequest {
             // A subscription with this stable ID already exists server-side.
@@ -239,26 +245,20 @@ final class InboxSignalService {
         }
     }
 
-    /// Tier 2: alert push scoped to the marker zone. Zone subscriptions are
+    /// Tier 2: silent wake scoped to the marker zone. Zone subscriptions are
     /// data-scoped (the zone is ours alone), so Production permits runtime
-    /// creation where it refuses query subscriptions. The push carries no
-    /// record details — the drain announces the actual DM.
+    /// creation where it refuses query subscriptions. The drain announces
+    /// the actual DM.
     private func saveZoneSubscription() async -> Bool {
         let subscription = CKRecordZoneSubscription(
             zoneID: Self.zoneID,
             subscriptionID: Self.zoneSubscriptionID
         )
-        let info = CKSubscription.NotificationInfo()
-        // Courier-redaction style: the push itself never carries content.
-        info.alertBody = "🔒 Secure Courier message"
-        info.shouldSendMutableContent = true    // future NSE rewrite
-        info.shouldSendContentAvailable = true  // background drain wake
-        info.soundName = "default"
-        subscription.notificationInfo = info
+        subscription.notificationInfo = Self.silentWakeInfo()
 
         do {
             _ = try await database.save(subscription as CKSubscription)
-            TrafficLogger.shared.log(.inbound, label: "InboxSignal", detail: "CloudKit zone subscription ensured (alert)")
+            TrafficLogger.shared.log(.inbound, label: "InboxSignal", detail: "CloudKit zone subscription ensured (silent wake)")
             return true
         } catch let error as CKError where error.code == .serverRejectedRequest {
             logger.info("InboxSignal zone subscription already present")
@@ -269,13 +269,11 @@ final class InboxSignalService {
         }
     }
 
-    /// Tier 3: silent wake. The drain it triggers posts the real DM
-    /// notification, so the user still gets a banner — just authored locally.
+    /// Tier 3: silent wake, same contract as the tiers above. The drain it
+    /// triggers posts the real notification locally.
     private func saveDatabaseSubscription() async -> Bool {
         let subscription = CKDatabaseSubscription(subscriptionID: Self.databaseSubscriptionID)
-        let info = CKSubscription.NotificationInfo()
-        info.shouldSendContentAvailable = true
-        subscription.notificationInfo = info
+        subscription.notificationInfo = Self.silentWakeInfo()
 
         do {
             _ = try await database.save(subscription as CKSubscription)
@@ -304,6 +302,23 @@ final class InboxSignalService {
     }
 
     // MARK: - Helpers
+
+    /// The push every ladder tier sends. Values come from `SilentPeerWake`:
+    /// content-available, no alert, no sound, no record fields. Do not add a
+    /// banner here — it mirrors to the Watch beside Allow Access.
+    private static func silentWakeInfo() -> CKSubscription.NotificationInfo {
+        let info = CKSubscription.NotificationInfo()
+        info.alertBody = SilentPeerWake.alertBody
+        info.shouldSendContentAvailable = SilentPeerWake.contentAvailable
+        info.shouldSendMutableContent = SilentPeerWake.mutableContent
+        if let soundName = SilentPeerWake.soundName {
+            info.soundName = soundName
+        }
+        if !SilentPeerWake.desiredKeys.isEmpty {
+            info.desiredKeys = SilentPeerWake.desiredKeys
+        }
+        return info
+    }
 
     /// Zones are data, not schema — runtime creation is allowed in Production
     /// and re-saving an existing zone succeeds.

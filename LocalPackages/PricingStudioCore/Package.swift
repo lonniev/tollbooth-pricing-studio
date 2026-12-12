@@ -4,7 +4,9 @@ import PackageDescription
 // PricingStudioCore — host-free pure-logic extracted from the app so its tests
 // run in CI via `swift test` (no simulator, no app launch). Slices:
 // Secure-Courier request forms (CourierForm, CourierPayload), npub-proof approval classification
-// (ProofApprovalService), proof provenance, notification prefs, the Courier
+// (ProofApprovalService), proof provenance, notification prefs (including Approvals
+// Only), the persisted courier-twin / approval-token ledgers, the silent peer-wake
+// contract (SilentPeerWake), the Courier
 // Bridge wake doctrine (CourierBridgeDoctrine), content-free wake recognition +
 // device-token registration shape (CourierBridgeWake), live-subscription
 // roster reconciliation (SubscriptionRoster, issue #148), and OpenRouter

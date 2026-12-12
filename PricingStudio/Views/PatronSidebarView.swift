@@ -71,7 +71,7 @@ private struct PatronRow: View {
                 Image(systemName: "bell.slash.fill")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                    .help("Notifications muted for this patron")
+                    .help("Message banners muted. Allow Access still notifies.")
             }
         }
         .padding(.vertical, 2)

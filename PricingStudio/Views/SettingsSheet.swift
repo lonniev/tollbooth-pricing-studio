@@ -133,21 +133,22 @@ struct SettingsSheet: View {
                     Text("How often to check relays for new messages. Lower = faster updates, more bandwidth.")
                 }
 
-                // MARK: - DM Notifications
+                // MARK: - Notifications
 
                 Section {
-                    Picker("Notification Mode", selection: $notificationMode) {
-                        ForEach(DMPollingService.NotificationMode.allCases, id: \.self) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }
-                    .onChange(of: notificationMode) {
-                        DMPollingService.shared.notificationMode = notificationMode
+                    // Full-width rows, not a menu or segmented picker. On a
+                    // phone the selected value used to sit beside the title
+                    // and wrap; on a tablet a four-segment control does the
+                    // same. The title stays one line and the description
+                    // wraps underneath, across the row.
+                    ForEach(DMPollingService.NotificationMode.allCases, id: \.self) { mode in
+                        notificationModeRow(mode)
                     }
                 } header: {
-                    Label("DM Notifications", systemImage: "bell")
+                    Label("Notifications", systemImage: "bell")
                 } footer: {
-                    Text(notificationMode.description)
+                    Text("Allow Access uses its own banner. Off is the only mode that silences it. Muting one identity, under that identity, silences ordinary DMs only.")
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
             }
@@ -163,6 +164,34 @@ struct SettingsSheet: View {
                 adversarySlug = ModelRoleSettings.slug(for: .adversary)
             }
         }
+    }
+
+    private func notificationModeRow(_ mode: DMPollingService.NotificationMode) -> some View {
+        let selected = notificationMode == mode
+        return Button {
+            notificationMode = mode
+            DMPollingService.shared.notificationMode = mode
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(mode.label)
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                    Text(mode.description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
     @ViewBuilder
