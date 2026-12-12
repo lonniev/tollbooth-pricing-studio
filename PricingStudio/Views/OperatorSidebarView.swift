@@ -113,7 +113,7 @@ private struct OperatorRow: View {
                     Image(systemName: "bell.slash.fill")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .help("Notifications muted for this operator")
+                        .help("Message banners muted. Allow Access still notifies.")
                 }
             }
             Text(truncatedNpub(op.npub))

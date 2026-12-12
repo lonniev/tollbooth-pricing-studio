@@ -32,12 +32,13 @@ struct NotificationToggleSection: View {
                     onChanged?()
                 }
             )) {
-                Label("Nostr Notifications", systemImage: enabled ? "bell" : "bell.slash")
+                Label("Message Banners", systemImage: enabled ? "bell" : "bell.slash")
             }
         } header: {
             Text("Notifications")
         } footer: {
-            Text("When off, new Nostr DMs and approval requests for this identity won't show banners or add to the app badge. Background sync continues, so messages still appear inside the app.")
+            Text("When off, ordinary DMs for this identity do not banner and do not add to the app badge. Allow Access requests still notify. Settings → Off silences those too. Messages still sync inside the app.")
+                .fixedSize(horizontal: false, vertical: true)
         }
         .task {
             enabled = NostrNotificationPreferences.isEnabled(npub: npub)

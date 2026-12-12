@@ -240,12 +240,15 @@ final class DMPollingService {
                                  detail: "\(fresh) message\(fresh == 1 ? "" : "s") past the watermark")
     }
 
-    /// Remove delivered CloudKit wake pushes (the 🔒 "Secure Courier message"
-    /// alert) from Notification Center — on this device and, via mirroring,
-    /// the watch. They exist only to win APNs priority delivery for the
-    /// background wake; the drain's own banner is the one that matters.
-    /// Remote pushes are the only push-triggered notifications this app
-    /// receives visibly, so the trigger type is a sufficient filter.
+    /// Remove delivered remote pushes from Notification Center — on this
+    /// device and, via mirroring, the watch.
+    ///
+    /// Current InboxSignal subscriptions are silent content-available wakes
+    /// and post nothing. This stays so a device still holding an older
+    /// "🔒 Secure Courier message" alert subscription does not leave that
+    /// padlock beside Allow Access. Only push-triggered notifications are
+    /// removed. The drain's own banners are local (a nil trigger), including
+    /// one the person is looking at, so they are left alone.
     func removeWakePushBanners() {
         let center = UNUserNotificationCenter.current()
         center.getDeliveredNotifications { delivered in
@@ -444,14 +447,40 @@ final class DMPollingService {
         }
     }
 
+    /// Nonces a live-socket text copy has already announced in THIS process.
+    /// Not persisted. Writing a text copy into the twin ledger would keep a
+    /// later launch from posting Allow Access for the form. The set only
+    /// stops this process from banner-ing both copies.
+    private var sessionTextNonces: Set<String> = []
+
     /// Badge and banner for one live inbound DM. Relays replay their backlog on
     /// every (re)connect, so the durable event store collapses repeats to one
     /// announcement; a courier request's two copies count once (CourierTwinLedger).
     /// Delivery to the chat happens before this and is not gated by it.
     private func announceLiveDM(npub: String, dm: DecryptedDM) {
         let fresh = notifiableEventIds(npub: npub, eventIds: [dm.rawEventId])
-        guard !fresh.isEmpty,
-              twinLedger.counts(nonce: dm.courierFormNonce ?? dm.courierTextTwinNonce) else { return }
+        guard !fresh.isEmpty else { return }
+        if let textNonce = dm.courierTextTwinNonce {
+            // The 5-second hold already waited for the form. If the form
+            // counted — here, or in a previous launch — stay silent. Otherwise
+            // this process may announce the text copy once, without recording
+            // the nonce. The form remains free to post Allow Access later.
+            if twinLedger.contains(nonce: textNonce) { return }
+            guard sessionTextNonces.insert(textNonce).inserted else { return }
+            // Approvals Only and a per-identity mute do not banner this copy.
+            // Don't keep the claim: it would also swallow the form's Allow
+            // Access banner, which those modes still post.
+            guard NostrNotificationPreferences.shouldPostBanner(
+                .traffic,
+                mode: notificationMode,
+                actorMuted: NostrNotificationPreferences.isMuted(npub: npub)
+            ) else {
+                sessionTextNonces.remove(textNonce)
+                return
+            }
+        } else if !claimFormNonce(dm.courierFormNonce) {
+            return
+        }
         var updated = unreadCounts
         updated[npub] = (updated[npub] ?? 0) + 1
         unreadCounts = updated
@@ -467,17 +496,39 @@ final class DMPollingService {
         }
     }
 
-    /// The fresh events of a poll that count: a courier request's two copies
-    /// count once, the form first (CourierTwinLedger). Events with no decoded
-    /// message pass through.
+    /// Record a form nonce in the persisted ledger. A text copy this process
+    /// already announced owns that nonce until the process ends, so the form
+    /// does not raise a second banner beside it — and the claim is not written
+    /// down, so the next launch can still post Allow Access.
+    private func claimFormNonce(_ nonce: String?) -> Bool {
+        if let nonce, sessionTextNonces.contains(nonce) { return false }
+        return twinLedger.counts(nonce: nonce)
+    }
+
+    /// The fresh events of a batch that count. A courier request's two copies
+    /// are one message and the form is the one that counts (CourierTwinLedger).
+    /// These batches — the poll fallback, the background drain, and catch-up —
+    /// have no 5-second live-socket hold, so a text copy is suppressed and does
+    /// not consume the nonce. Events with no decoded message pass through.
     private func countedFreshIds(_ fresh: [String], dms: [DecryptedDM]) -> [String] {
         let freshSet = Set(fresh)
         let decoded = dms.filter { freshSet.contains($0.rawEventId) }
         let decodedIds = Set(decoded.map(\.rawEventId))
-        let counted = twinLedger.countedIds(decoded.map {
+        // Leave a form alone when this process's live socket already announced
+        // its text copy. Passing it to the ledger would persist the nonce and
+        // the banner would never follow.
+        let announceable = decoded.filter { dm in
+            guard let form = dm.courierFormNonce else { return true }
+            return !sessionTextNonces.contains(form)
+        }
+        let counted = twinLedger.countedIds(announceable.map {
             (id: $0.rawEventId, formNonce: $0.courierFormNonce, textNonce: $0.courierTextTwinNonce)
-        })
-        return fresh.filter { !decodedIds.contains($0) || counted.contains($0) }
+        }, textCopies: .suppress)
+        let announceableIds = Set(announceable.map(\.rawEventId))
+        return fresh.filter { id in
+            if !decodedIds.contains(id) { return true }
+            return announceableIds.contains(id) && counted.contains(id)
+        }
     }
 
     // MARK: - Apply results (MainActor)
@@ -586,38 +637,14 @@ final class DMPollingService {
 
     // MARK: - OS Notifications
 
-    enum NotificationMode: String, CaseIterable {
-        case off = "off"
-        case deduplicated = "deduplicated"
-        case allRelays = "all_relays"
-
-        var label: String {
-            switch self {
-            case .off: "Off"
-            case .deduplicated: "Deduplicated"
-            case .allRelays: "All Relays"
-            }
-        }
-
-        var description: String {
-            switch self {
-            case .off: "No DM notifications"
-            case .deduplicated: "One notification per message (recommended)"
-            case .allRelays: "Notify for every relay delivery"
-            }
-        }
-    }
-
-    private static let notificationModeKey = "dm.notificationMode"
+    /// The global mode lives in PricingStudioCore so its rules (Approvals
+    /// Only, mute vs Allow Access, the historical UserDefaults values) are
+    /// tested without a host. This is the app's view of that same key.
+    typealias NotificationMode = NostrNotificationPreferences.Mode
 
     var notificationMode: NotificationMode {
-        get {
-            let raw = UserDefaults.standard.string(forKey: Self.notificationModeKey) ?? "deduplicated"
-            return NotificationMode(rawValue: raw) ?? .deduplicated
-        }
-        set {
-            UserDefaults.standard.set(newValue.rawValue, forKey: Self.notificationModeKey)
-        }
+        get { NostrNotificationPreferences.mode() }
+        set { NostrNotificationPreferences.setMode(newValue) }
     }
 
     /// Durable, per-npub record of DM event IDs already announced. Replaces the
@@ -630,32 +657,33 @@ final class DMPollingService {
     /// stops a replayed, already-read DM from re-banner-ing.
     private var notifiedStore = NotifiedEventStore()
 
-    /// nonces we've already raised an approval banner for this process.
-    /// The courier double-encodes each challenge (NIP-04 + NIP-44), so one
-    /// logical approval arrives as two distinct Nostr events that share a
-    /// nonce — the real unit of approval. The per-*event* NotifiedEventStore
-    /// can't collapse them (different event ids), and iOS won't reliably coalesce
-    /// two same-identifier `add()`s fired in the same tick. So we dedup by token
-    /// in our own state, at the single choke point every posting path funnels
-    /// through. In-memory is enough: tokens are short-lived (≈2h) and a re-notify
-    /// after a process restart is harmless (the still-live challenge just reminds).
-    private var postedApprovalTokens: Set<String> = []
+    /// Nonces we've already raised an approval banner for. The courier
+    /// double-encodes each challenge (NIP-04 + NIP-44), so one logical
+    /// approval arrives as two distinct Nostr events that share a nonce —
+    /// the real unit of approval. The per-event NotifiedEventStore can't
+    /// collapse them (different event ids). Persisted, bounded, and expired
+    /// after the challenge window, so a background drain does not start from
+    /// an empty set and raise the twin as a second Allow Access banner.
+    private var postedApprovalTokens = ExpiringTokenLedger.approvalTokens()
 
     /// Counts each courier request once: its form and its text copy are two
-    /// events but one message. In-memory, like postedApprovalTokens.
-    private var twinLedger = CourierTwinLedger()
+    /// events but one message. Persisted across the background launches that
+    /// used to start from an empty set and leak the text copy.
+    private var twinLedger = CourierTwinLedger(defaults: .standard)
 
     /// Which of `eventIds` should produce a notification now, honoring the mode.
     /// Dedup lives HERE — upstream of postLocalNotification — so the badge count
     /// and the banner stay in lock-step and a replayed event increments neither.
-    ///   • .off         → notify for none
-    ///   • .allRelays   → notify for every delivery (no dedup, no recording)
-    ///   • .deduplicated→ record + return only the not-yet-seen IDs
+    ///   • .off            → notify for none
+    ///   • .allRelays      → notify for every delivery (no dedup, no recording)
+    ///   • .deduplicated   → record + return only the not-yet-seen IDs
+    ///   • .approvalsOnly  → same dedup; traffic banners are dropped later,
+    ///                       and the approval still has to be in this set
     private func notifiableEventIds(npub: String, eventIds: [String]) -> [String] {
-        switch notificationMode {
-        case .off: return []
-        case .allRelays: return eventIds
-        case .deduplicated: return notifiedStore.register(npub: npub, eventIds: eventIds)
+        switch NostrNotificationPreferences.arrivalDedup(for: notificationMode) {
+        case .suppressAll: return []
+        case .everyDelivery: return eventIds
+        case .once: return notifiedStore.register(npub: npub, eventIds: eventIds)
         }
     }
 
@@ -663,36 +691,29 @@ final class DMPollingService {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
-    /// An InboxSignal CloudKit push already showed its own banner for this
-    /// event — record it as announced so the drain that follows stays silent
-    /// for it, and keep the unread count/badge in step with that banner.
-    func recordRemoteAnnouncement(npub: String, eventId: String) {
-        guard notificationMode == .deduplicated else { return }
-        let fresh = notifiedStore.register(npub: npub, eventIds: [eventId])
-        guard !fresh.isEmpty else { return }
-        var updated = unreadCounts
-        updated[npub] = (updated[npub] ?? 0) + 1
-        unreadCounts = updated
-        updateAppBadge()
-    }
-
     /// Post the actionable Wrist Approval banner for a classified proof
     /// challenge. Approve/Reject live in the category (mirrored to the
     /// watch); everything the action handler needs travels in userInfo,
     /// precomputed here so the handler is dumb. Dedup is the CALLER's
     /// responsibility, same contract as postLocalNotification.
+    ///
+    /// A per-identity mute does not apply here. Muting silences ordinary DM
+    /// banners; Allow Access still posts. Global Off silences this too.
     private func postApprovalNotification(npub: String, dm: DecryptedDM, challenge: ProofApprovalService.ProofChallenge) {
-        guard notificationMode != .off else { return }
-        guard NostrNotificationPreferences.isEnabled(npub: npub) else { return }
+        guard NostrNotificationPreferences.shouldPostBanner(
+            .approval,
+            mode: notificationMode,
+            actorMuted: NostrNotificationPreferences.isMuted(npub: npub)
+        ) else { return }
 
         // One banner per nonce, deduped in our own state — see
         // postedApprovalTokens. The courier's twin encodings both land here;
         // the second insert fails and is suppressed. Record only tokens we
-        // actually post, so a muted/off npub (returned above) never nonces the
-        // set. Log both branches (event id only, never the token) so a live test
-        // can distinguish "collapsed a twin" from "two genuinely different
+        // actually post, so global Off (returned above) never consumes the
+        // nonce. Log both branches (event id only, never the token) so a live
+        // test can distinguish "collapsed a twin" from "two genuinely different
         // approvals" without leaking the approval secret.
-        guard postedApprovalTokens.insert(challenge.nonce).inserted else {
+        guard postedApprovalTokens.insert(challenge.nonce) else {
             TrafficLogger.shared.log(.inbound, label: "Approval Dedup",
                                      detail: "\(npub.prefix(12))… suppressed twin approval event=\(dm.rawEventId.prefix(8))…")
             return
@@ -731,13 +752,20 @@ final class DMPollingService {
         UNUserNotificationCenter.current().add(request)
     }
 
-    /// Post a banner. Dedup is the CALLER's responsibility via
-    /// `notifiableEventIds(npub:eventIds:)`; this method only honors the off mode
-    /// and renders. Keeping dedup out of here lets the unread count and the
-    /// banner be gated by the same decision.
+    /// Post an ordinary DM banner. Dedup is the CALLER's responsibility via
+    /// `notifiableEventIds(npub:eventIds:)`; this method honors the mode and
+    /// the per-identity mute, then renders. Allow Access is posted separately
+    /// and is not muted here. Keeping dedup out of here lets the unread count
+    /// and the banner be gated by the same fresh-event decision.
     private func postLocalNotification(npub: String, preview: String? = nil, dm: DecryptedDM? = nil) {
-        guard notificationMode != .off else { return }
-        guard NostrNotificationPreferences.isEnabled(npub: npub) else { return }
+        // Ordinary DM traffic. Approvals Only and a per-identity mute both
+        // return here; Allow Access has already been posted on its own path.
+        // Global Off returns here too.
+        guard NostrNotificationPreferences.shouldPostBanner(
+            .traffic,
+            mode: notificationMode,
+            actorMuted: NostrNotificationPreferences.isMuted(npub: npub)
+        ) else { return }
         let resolve = resolveDisplayName ?? { key in String(key.prefix(16)) + "…" }
 
         let senderName: String
@@ -785,6 +813,12 @@ final class DMPollingService {
         content.title = "Approval requested"
         content.body = body
         content.sound = .default
+        // Stays at the default interruption level. Time Sensitive Notifications
+        // need the entitlement `com.apple.developer.usernotifications.time-sensitive`,
+        // which is not in PricingStudio.entitlements. Adding it requires the
+        // App ID capability and a regenerated provisioning profile; setting
+        // `.timeSensitive` without that does not change delivery and a mismatched
+        // entitlement breaks TestFlight signing.
         content.categoryIdentifier = ProofApprovalService.categoryId
         content.userInfo = request.userInfo
         content.threadIdentifier = ProofApprovalService.approvalThreadIdentifier(nonce: nonce)
