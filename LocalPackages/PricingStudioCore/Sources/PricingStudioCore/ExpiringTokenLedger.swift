@@ -33,10 +33,19 @@ public struct ExpiringTokenLedger: Sendable {
     /// UserDefaults key for approval nonces already given a banner.
     public static let approvalTokenKey = "dm.postedApprovalTokens"
 
+    /// `UserDefaults` is thread-safe — Apple documents the class as such —
+    /// but this toolchain does not mark it `Sendable`. The rest of
+    /// PricingStudioCore passes a defaults object into a method and does not
+    /// store one. This ledger has to keep one, because each insert writes
+    /// through. Only the reference is unchecked; the entries stay checked.
+    private struct DefaultsBox: @unchecked Sendable {
+        let defaults: UserDefaults
+    }
+
     private var entries: [Entry]
     private let ttl: TimeInterval
     private let maxEntries: Int
-    private let defaults: UserDefaults?
+    private let store: DefaultsBox?
     private let key: String
 
     /// In-memory ledger. Nothing is written to UserDefaults.
@@ -44,7 +53,7 @@ public struct ExpiringTokenLedger: Sendable {
         self.entries = []
         self.ttl = ttl
         self.maxEntries = max(1, maxEntries)
-        self.defaults = nil
+        self.store = nil
         self.key = ""
     }
 
@@ -59,7 +68,7 @@ public struct ExpiringTokenLedger: Sendable {
     ) {
         self.ttl = ttl
         self.maxEntries = max(1, maxEntries)
-        self.defaults = defaults
+        self.store = DefaultsBox(defaults: defaults)
         self.key = key
         let decoded: [Entry]
         if let data = defaults.data(forKey: key),
@@ -133,7 +142,7 @@ public struct ExpiringTokenLedger: Sendable {
     }
 
     private func persist() {
-        guard let defaults else { return }
+        guard let defaults = store?.defaults else { return }
         guard let data = try? JSONEncoder().encode(entries) else { return }
         defaults.set(data, forKey: key)
     }
