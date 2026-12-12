@@ -85,8 +85,58 @@ jobs:
             -scheme PricingStudioWatch \
             -destination 'generic/platform=watchOS Simulator' \
             -clonedSourcePackagesDirPath $RUNNER_TEMP/spm \
+            -derivedDataPath $RUNNER_TEMP/dd \
             -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+
+      # App Store Connect rejected the archive (altool 90713 / 90391) because
+      # the Watch target had no AppIcon catalog, so actool never compiled an
+      # icon into the Watch bundle. On Xcode 26 / watchOS 10+ the compiled
+      # name lives at CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName;
+      # older actool still writes a top-level CFBundleIconName. Either form
+      # counts. The icon bytes are Assets.car, or a non-empty CFBundleIconFiles
+      # array when actool still emits loose icon files.
+      - name: Assert Watch app icon compiled into Info.plist
+        run: |
+          set -euo pipefail
+          # No pipe: macOS find plus head -1 trips pipefail when find is
+          # still writing after head exits. Take the first path in the shell.
+          APP=$(find "$RUNNER_TEMP/dd/Build/Products" -type d -name 'PricingStudioWatch.app' -print)
+          APP=${APP%%$'\n'*}
+          if [ -z "$APP" ]; then
+            echo "::error::PricingStudioWatch.app was not produced under $RUNNER_TEMP/dd/Build/Products."
+            exit 1
+          fi
+          echo "Watch app: $APP"
+          PLIST="$APP/Info.plist"
+          icon_name=$(/usr/libexec/PlistBuddy -c "Print CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName" "$PLIST" 2>/dev/null || true)
+          if [ -z "$icon_name" ]; then
+            icon_name=$(/usr/libexec/PlistBuddy -c "Print CFBundleIconName" "$PLIST" 2>/dev/null || true)
+          fi
+          if [ "$icon_name" != "AppIcon" ]; then
+            echo "::error::CFBundleIconName is '${icon_name:-missing}' in $PLIST (expected AppIcon under CFBundleIcons:CFBundlePrimaryIcon, or at the top level)."
+            /usr/libexec/PlistBuddy -c Print "$PLIST" || true
+            exit 1
+          fi
+          has_files=0
+          if icon_file=$(/usr/libexec/PlistBuddy -c "Print CFBundleIconFiles:0" "$PLIST" 2>/dev/null); then
+            if [ -n "$icon_file" ]; then
+              has_files=1
+              echo "CFBundleIconFiles:"
+              /usr/libexec/PlistBuddy -c "Print CFBundleIconFiles" "$PLIST"
+            fi
+          fi
+          has_car=0
+          if [ -s "$APP/Assets.car" ]; then
+            has_car=1
+            car_bytes=$(wc -c < "$APP/Assets.car")
+            echo "Assets.car:${car_bytes} bytes"
+          fi
+          if [ "$has_files" -ne 1 ] && [ "$has_car" -ne 1 ]; then
+            echo "::error::Watch app names AppIcon but has neither a non-empty CFBundleIconFiles array nor a non-empty Assets.car."
+            exit 1
+          fi
+          echo "Watch icon OK: CFBundleIconName=$icon_name"
 
   # Host-free unit tests: pure logic lives in the PricingStudioCore local Swift
   # package, so `swift test` runs it with no app host and no simulator (the app
