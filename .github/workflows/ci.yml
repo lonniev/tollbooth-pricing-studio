@@ -90,10 +90,12 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 
       # App Store Connect rejected the archive (altool 90713 / 90391) because
-      # the Watch target had no AppIcon catalog, so the compiled Info.plist
-      # never gained CFBundleIconName or CFBundleIconFiles. actool injects
-      # those when ASSETCATALOG_COMPILER_APPICON_NAME is set and the catalog
-      # is in the target's Resources phase. Fail here if that regresses.
+      # the Watch target had no AppIcon catalog, so actool never compiled an
+      # icon into the Watch bundle. On Xcode 26 / watchOS 10+ the compiled
+      # name lives at CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName;
+      # older actool still writes a top-level CFBundleIconName. Either form
+      # counts. The icon bytes are Assets.car, or a non-empty CFBundleIconFiles
+      # array when actool still emits loose icon files.
       - name: Assert Watch app icon compiled into Info.plist
         run: |
           set -euo pipefail
@@ -107,17 +109,22 @@ jobs:
           fi
           echo "Watch app: $APP"
           PLIST="$APP/Info.plist"
-          icon_name=$(/usr/libexec/PlistBuddy -c "Print CFBundleIconName" "$PLIST" 2>/dev/null || true)
+          icon_name=$(/usr/libexec/PlistBuddy -c "Print CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName" "$PLIST" 2>/dev/null || true)
+          if [ -z "$icon_name" ]; then
+            icon_name=$(/usr/libexec/PlistBuddy -c "Print CFBundleIconName" "$PLIST" 2>/dev/null || true)
+          fi
           if [ "$icon_name" != "AppIcon" ]; then
-            echo "::error::CFBundleIconName is '${icon_name:-missing}' in $PLIST (expected AppIcon)."
+            echo "::error::CFBundleIconName is '${icon_name:-missing}' in $PLIST (expected AppIcon under CFBundleIcons:CFBundlePrimaryIcon, or at the top level)."
             /usr/libexec/PlistBuddy -c Print "$PLIST" || true
             exit 1
           fi
           has_files=0
-          if /usr/libexec/PlistBuddy -c "Print CFBundleIconFiles" "$PLIST" >/dev/null 2>&1; then
-            has_files=1
-            echo "CFBundleIconFiles:"
-            /usr/libexec/PlistBuddy -c "Print CFBundleIconFiles" "$PLIST"
+          if icon_file=$(/usr/libexec/PlistBuddy -c "Print CFBundleIconFiles:0" "$PLIST" 2>/dev/null); then
+            if [ -n "$icon_file" ]; then
+              has_files=1
+              echo "CFBundleIconFiles:"
+              /usr/libexec/PlistBuddy -c "Print CFBundleIconFiles" "$PLIST"
+            fi
           fi
           has_car=0
           if [ -s "$APP/Assets.car" ]; then
@@ -126,7 +133,7 @@ jobs:
             echo "Assets.car:${car_bytes} bytes"
           fi
           if [ "$has_files" -ne 1 ] && [ "$has_car" -ne 1 ]; then
-            echo "::error::Watch app has CFBundleIconName but neither CFBundleIconFiles nor Assets.car."
+            echo "::error::Watch app names AppIcon but has neither a non-empty CFBundleIconFiles array nor a non-empty Assets.car."
             exit 1
           fi
           echo "Watch icon OK: CFBundleIconName=$icon_name"
