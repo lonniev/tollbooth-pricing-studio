@@ -223,6 +223,7 @@
 		WK0000010000000000000121 /* PricingStudioCore in Frameworks */ = {isa = PBXBuildFile; productRef = WK0000010000000000000141 /* PricingStudioCore */; };
 		WK0000010000000000000122 /* DPYCAuthKit in Frameworks */ = {isa = PBXBuildFile; productRef = WK0000010000000000000142 /* DPYCAuthKit */; };
 		WK0000010000000000000130 /* PricingStudioWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = WK00000100000000000000FF /* PricingStudioWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		WK000001000000000000011A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = WK000001000000000000001A /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -485,6 +486,7 @@
 		WK0000010000000000000017 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		WK0000010000000000000018 /* PricingStudioWatch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PricingStudioWatch.entitlements; sourceTree = "<group>"; };
 		WK0000010000000000000019 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
+		WK000001000000000000001A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		WK00000100000000000000FF /* PricingStudioWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PricingStudioWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -912,6 +914,7 @@
 				WK0000010000000000000017 /* Info.plist */,
 				WK0000010000000000000018 /* PricingStudioWatch.entitlements */,
 				WK0000010000000000000019 /* README.md */,
+				WK000001000000000000001A /* Assets.xcassets */,
 			);
 			path = PricingStudioWatch;
 			sourceTree = "<group>";
@@ -1008,6 +1011,7 @@
 			buildPhases = (
 				WK000001000000000000003B /* Sources */,
 				WK000001000000000000003A /* Frameworks */,
+				WK000001000000000000003C /* Resources */,
 			);
 			buildRules = (
 			);
@@ -1093,6 +1097,14 @@
 				AA000001000000000000001D /* Preview Assets.xcassets in Resources */,
 				AA000001000000000000001C /* Assets.xcassets in Resources */,
 				BB00000100000000DEAD0001 /* BuildTimestamp.txt in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		WK000001000000000000003C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				WK000001000000000000011A /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1704,6 +1716,7 @@
 		WK000001000000000000008C /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = PricingStudioWatch/PricingStudioWatch.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -1733,6 +1746,7 @@
 		WK000001000000000000008D /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = PricingStudioWatch/PricingStudioWatch.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
