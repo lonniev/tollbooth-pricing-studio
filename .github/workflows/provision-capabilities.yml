@@ -16,6 +16,14 @@ on:
         description: "Distribution profile name (must match ExportOptions-appstore.plist)"
         required: false
         default: "PricingStudio AppStore"
+      entitlements:
+        description: "Entitlements file the capabilities are read from"
+        required: false
+        default: "PricingStudio/PricingStudio.entitlements"
+      profile_type:
+        description: "ASC profileType. The Watch App Store profile also uses IOS_APP_STORE."
+        required: false
+        default: "IOS_APP_STORE"
 
 permissions:
   contents: read
@@ -41,4 +49,6 @@ jobs:
           export ASC_PRIVATE_KEY
           python scripts/provision_capabilities.py \
             --bundle-id "${{ inputs.bundle_id }}" \
-            --profile-name "${{ inputs.profile_name }}"
+            --profile-name "${{ inputs.profile_name }}" \
+            --entitlements "${{ inputs.entitlements }}" \
+            --profile-type "${{ inputs.profile_type }}"

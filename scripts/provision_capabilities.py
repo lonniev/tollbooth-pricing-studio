@@ -16,8 +16,16 @@ Steps:
   3. Find the newest valid Apple Distribution certificate.
   4. Delete any existing profile named --profile-name (profiles are immutable;
      a capability change makes the old one stale).
-  5. Create a fresh IOS_APP_STORE profile with the SAME name, so
-     ExportOptions-appstore.plist keeps working unchanged.
+  5. Create a fresh distribution profile with the SAME name, so
+     ExportOptions-appstore.plist keeps working unchanged. watchOS App
+     Store profiles use profile type IOS_APP_STORE as well.
+
+Keychain Sharing is not an App Store Connect capability type. The API
+cannot enable it. When the entitlements file lists keychain-access-groups,
+this script prints the groups and continues with the capabilities it can
+enable. Turn Keychain Sharing on for the App ID in Certificates,
+Identifiers & Profiles (group suffix, without the Team ID prefix) before
+regenerating the profile, or the new profile will not authorize the group.
 """
 
 from __future__ import annotations
@@ -38,10 +46,31 @@ CAPABILITY_FOR_ENTITLEMENT = {
 }
 
 
+def load_entitlements(entitlements: Path) -> dict:
+    return plistlib.loads(entitlements.read_bytes())
+
+
 def capabilities_for(entitlements: Path) -> list[str]:
     """The capability types the entitlements file needs, in a stable order."""
-    declared = plistlib.loads(entitlements.read_bytes())
+    declared = load_entitlements(entitlements)
     return [cap for key, cap in CAPABILITY_FOR_ENTITLEMENT.items() if key in declared]
+
+
+def note_keychain_groups(entitlements: Path) -> None:
+    """Keychain Sharing has no ASC capabilityType. Say so, do not POST it."""
+    groups = load_entitlements(entitlements).get("keychain-access-groups") or []
+    if not groups:
+        return
+    print("Keychain Sharing groups declared in the entitlements file:")
+    for group in groups:
+        suffix = group.removeprefix("$(AppIdentifierPrefix)")
+        print(f"  {group}")
+        if suffix != group:
+            print(f"    portal group (no Team ID prefix): {suffix}")
+    print("App Store Connect has no KEYCHAIN_SHARING capability type, so this")
+    print("script cannot enable it. Enable Keychain Sharing on the App ID in")
+    print("Certificates, Identifiers & Profiles before relying on the profile")
+    print("this script regenerates. A profile created first will omit the group.")
 
 
 def find_bundle_id(token: str, identifier: str) -> str:
@@ -114,11 +143,12 @@ def delete_stale_profiles(token: str, name: str) -> None:
         print(f"Deleted stale profile {pid} ('{name}').")
 
 
-def create_profile(token: str, name: str, bundle_resource_id: str, cert_id: str) -> None:
+def create_profile(token: str, name: str, bundle_resource_id: str, cert_id: str,
+                   profile_type: str) -> None:
     status, data = api("POST", "/v1/profiles", token, body={
         "data": {
             "type": "profiles",
-            "attributes": {"name": name, "profileType": "IOS_APP_STORE"},
+            "attributes": {"name": name, "profileType": profile_type},
             "relationships": {
                 "bundleId": {
                     "data": {"type": "bundleIds", "id": bundle_resource_id}
@@ -143,15 +173,18 @@ def main() -> None:
     parser.add_argument("--profile-name", default="PricingStudio AppStore")
     parser.add_argument("--entitlements", default="PricingStudio/PricingStudio.entitlements",
                         type=Path)
+    parser.add_argument("--profile-type", default="IOS_APP_STORE",
+                        help="ASC profileType. watchOS App Store profiles use IOS_APP_STORE.")
     args = parser.parse_args()
 
     token = make_token()
     bundle_resource_id = find_bundle_id(token, args.bundle_id)
+    note_keychain_groups(args.entitlements)
     for capability in capabilities_for(args.entitlements):
         enable_capability(token, bundle_resource_id, capability)
     cert_id = find_distribution_cert(token)
     delete_stale_profiles(token, args.profile_name)
-    create_profile(token, args.profile_name, bundle_resource_id, cert_id)
+    create_profile(token, args.profile_name, bundle_resource_id, cert_id, args.profile_type)
     print("Done. The next testflight.yml run fetches this profile automatically.")
 
 

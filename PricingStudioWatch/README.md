@@ -1,12 +1,15 @@
 # Pricing Studio Watch
 
-Independent watchOS app for Allow Access. It is **not** a member of
-`PricingStudio.xcodeproj` and it is **not** embedded in the iOS archive.
-`ExportOptions-appstore.plist` still maps only `com.tollbooth.dpyc.PricingStudio`.
+Independent watchOS app for Allow Access. It is a target of
+`PricingStudio.xcodeproj` and it is embedded in the iOS app's `Watch`
+folder, so the existing TestFlight pipeline ships both under the one App
+Store Connect record. At runtime it does not depend on the iPhone:
+`WKRunsIndependentlyOfCompanionApp` is true, and there is no
+`WatchConnectivity` session.
 
-The Watch holds its own APNs token. It does not use `WatchConnectivity`.
-watchOS TN3135 blocks a raw relay WebSocket, so ciphertext moves over HTTPS
-through [tollbooth-watchifier](https://github.com/lonniev/tollbooth-watchifier):
+The Watch holds its own APNs token. watchOS TN3135 blocks a raw relay
+WebSocket, so ciphertext moves over HTTPS through
+[tollbooth-watchifier](https://github.com/lonniev/tollbooth-watchifier):
 
 1. Register the APNs token (`POST /register`) with a NIP-98 header signed by the Patron key.
 2. On a content-free push, or when the app is open, `GET /pending`.
@@ -15,18 +18,45 @@ through [tollbooth-watchifier](https://github.com/lonniev/tollbooth-watchifier):
 
 The only screen is the Allow Access queue: operator, reason, duration, nonce, and an expiry countdown. Approve uses the notification action with `.authenticationRequired`. Reject is `.destructive` and sends no reply.
 
-Until a Patron key is in the shared Keychain group, the app shows the pairing state and does not sign.
+The iPhone writes the Patron nsec into the shared Keychain group
+`$(AppIdentifierPrefix)com.tollbooth.dpyc.PricingStudio.shared`
+(`JHPQNMW73Z.com.tollbooth.dpyc.PricingStudio.shared`). `KeychainService`
+copies a key saved by an older build out of the private
+application-identifier group, reads the shared copy back, and only then
+removes the private item. Until that key is present, the Watch shows the
+pairing state and does not sign.
 
-## Apple Developer Portal, when you are ready to sign
+The Watchifier address defaults to `https://watchifier.tollbooth-dpyc.com`
+on the iPhone and on the Watch. A Patron who self-hosts replaces it in
+Settings. The Watch reads the same preference.
 
-Do these before adding an Xcode target. Do not add the watch bundle to the iOS export plist until a Watch App Store profile exists.
+`CFBundleShortVersionString` and `CFBundleVersion` expand
+`MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`, the same variables the
+iOS app uses. `testflight.yml` passes one pair of values into the archive,
+which applies to both targets, and then checks the built plists match.
 
-1. Register the App ID `com.tollbooth.dpyc.PricingStudio.watchkitapp`.
-2. Enable **Push Notifications** on that App ID.
-3. Enable **Keychain Sharing** with the group `com.tollbooth.dpyc.PricingStudio.shared` on the Watch App ID. Add the same group to the iOS App ID in a follow-up, then point `KeychainService` at it so the iPhone writes the nsec this Watch reads. The iOS entitlements file is unchanged in this tree so the current App Store profile keeps signing.
-4. Create (or reuse) an APNs Auth Key (`.p8`) and give it to tollbooth-watchifier. The bridge sends the content-free wake. The Watch never sees that key.
-5. Create a **watchOS App Store** provisioning profile for `com.tollbooth.dpyc.PricingStudio.watchkitapp` (Team `JHPQNMW73Z`).
-6. Add an independent watchOS target that uses `PricingStudioWatch/Info.plist` (`WKRunsIndependentlyOfCompanionApp = true`), `PricingStudioWatch.entitlements`, and the sources in this folder. Link `PricingStudioCore` and `DPYCAuthKit`. Do **not** embed the target in the iOS `PricingStudio` target.
-7. After the profile exists, extend `ExportOptions-appstore.plist`, `scripts/provision_capabilities.py`, and `.github/workflows/testflight.yml` so the watch bundle exports beside the iOS app. Leave those files alone until then.
+## Signing
 
-`DPYCAuthKit` already declares `.watchOS(.v10)`. `secp256k1.swift` 0.25.1 does not pin a platform list, so it follows the Watch target. This tree was not compiled as watchOS here; confirm that slice when the target is added.
+Team `JHPQNMW73Z`. Both App IDs and App Store profiles are already active:
+
+| Bundle ID | Profile |
+|---|---|
+| `com.tollbooth.dpyc.PricingStudio` | `PricingStudio AppStore` |
+| `com.tollbooth.dpyc.PricingStudio.watchkitapp` | `PricingStudio Watch AppStore` |
+
+The Watch App ID (`24C6M43V2P`) has Push Notifications. The Watch target's
+Release configuration is manual: `DEVELOPMENT_TEAM = JHPQNMW73Z`,
+`CODE_SIGN_STYLE = Manual`, `CODE_SIGN_IDENTITY = Apple Distribution`,
+`PROVISIONING_PROFILE_SPECIFIER = PricingStudio Watch AppStore`.
+
+`ExportOptions-appstore.plist` maps both bundle IDs. `testflight.yml`
+fetches and installs both profiles before archiving.
+`scripts/provision_capabilities.py` regenerates either profile
+(`--bundle-id`, `--profile-name`, `--entitlements`, `--profile-type`).
+watchOS App Store profiles use profile type `IOS_APP_STORE`. Keychain
+Sharing is not an App Store Connect API capability; enable that group on
+the App ID in the developer portal before regenerating a profile.
+
+The target links `PricingStudioCore` and `DPYCAuthKit`. Both packages
+declare `.watchOS(.v10)`. CI builds the `PricingStudioWatch` scheme for
+the watchOS Simulator with `CODE_SIGNING_ALLOWED=NO`.

@@ -47,23 +47,42 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
         }
     }
 
-    func userNotificationCenter(
+    /// Same isolation as the iOS `NotificationDelegate`: these requirements are
+    /// nonisolated, and `UNUserNotificationCenter` / `UNNotification` are not
+    /// `Sendable`. Read what we need here, then hop to the main actor with
+    /// Sendable values only.
+    nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        guard notification.request.content.categoryIdentifier == ProofApprovalService.categoryId else {
-            return []
-        }
-        return [.banner, .list, .sound]
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        let actionable = notification.request.content.categoryIdentifier == ProofApprovalService.categoryId
+        completionHandler(actionable ? [.banner, .list, .sound] : [])
     }
 
-    func userNotificationCenter(
+    nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
-        await WatchApprovalCenter.shared.handleNotification(
-            action: response.actionIdentifier,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let action = response.actionIdentifier
+        let request = ProofApprovalService.ApprovalRequest(
             userInfo: response.notification.request.content.userInfo
         )
+        // The ObjC completion block isn't @Sendable. It runs once, after the
+        // main-actor hop, same as the iOS delegate.
+        let completion = WatchNotificationCompletion(run: completionHandler)
+        Task { @MainActor in
+            if let request {
+                await WatchApprovalCenter.shared.handleNotification(action: action, request: request)
+            }
+            completion.run()
+        }
     }
+}
+
+/// One-shot box so a non-Sendable notification completion can cross to the
+/// main actor. Called exactly once.
+private struct WatchNotificationCompletion: @unchecked Sendable {
+    let run: () -> Void
 }

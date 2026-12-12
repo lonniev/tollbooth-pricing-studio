@@ -16,5 +16,17 @@
 	<array>
 		<string>CloudKit</string>
 	</array>
+	<!--
+	  The first group is the default. It stays this app's own
+	  application-identifier so holder tokens and API keys, which are
+	  saved without an access group, do not become visible to the Watch.
+	  Patron nsecs are written to the shared group, the same group
+	  PricingStudioWatch.entitlements lists.
+	-->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)com.tollbooth.dpyc.PricingStudio</string>
+		<string>$(AppIdentifierPrefix)com.tollbooth.dpyc.PricingStudio.shared</string>
+	</array>
 </dict>
 </plist>

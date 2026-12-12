@@ -6,8 +6,9 @@ excalibur-mcp#255). Studio-side wake recognition + device-token retention +
 Accept-requires-unlock landed with pricing-studio#139
 (`CourierBridgeWake`, `CourierBridgeTokenStore`, `ProofApprovalService.makeCategory`).
 The two-component path is `tollbooth-watchifier` plus an independent watchOS
-app. The watch source lives in `PricingStudioWatch/` and is not embedded in
-the iOS archive. The iPhone HTTPS client is `WatchifierClient`. CloudKit
+app. The watch source lives in `PricingStudioWatch/`. It is embedded in the
+iOS archive so TestFlight ships one build, and `WKRunsIndependentlyOfCompanionApp`
+keeps it independent at runtime (no WatchConnectivity). The iPhone HTTPS client is `WatchifierClient`. CloudKit
 peer-wake (`InboxSignalService`) and the iPhone-to-Watch mirror workarounds
 are retired.
 
