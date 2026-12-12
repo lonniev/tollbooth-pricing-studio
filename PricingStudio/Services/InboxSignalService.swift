@@ -2,6 +2,7 @@ import CloudKit
 import DPYCAuthKit
 import Foundation
 import OSLog
+import PricingStudioCore
 
 private let logger = Logger(subsystem: "com.tollbooth.dpyc.PricingStudio", category: "InboxSignal")
 

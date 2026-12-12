@@ -250,14 +250,14 @@ final class DMPollingService {
     /// removed. The drain's own banners are local (a nil trigger), including
     /// one the person is looking at, so they are left alone.
     func removeWakePushBanners() {
-        let center = UNUserNotificationCenter.current()
-        center.getDeliveredNotifications { delivered in
+        UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
             let wakeIds = delivered
                 .filter { $0.request.trigger is UNPushNotificationTrigger }
                 .map(\.request.identifier)
-            if !wakeIds.isEmpty {
-                center.removeDeliveredNotifications(withIdentifiers: wakeIds)
-            }
+            guard !wakeIds.isEmpty else { return }
+            // Fetch `.current()` again inside the callback. The center is not
+            // Sendable, and capturing the outer one trips Swift 6.
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: wakeIds)
         }
     }
 
