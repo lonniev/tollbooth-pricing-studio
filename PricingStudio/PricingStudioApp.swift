@@ -1,4 +1,3 @@
-import CloudKit
 import PricingStudioCore
 import DPYCAuthKit
 import SwiftUI
@@ -63,12 +62,8 @@ struct PricingStudioApp: App {
         .modelContainer(AppModelContainer.shared)
         .onChange(of: scenePhase) { _, phase in
             // Imports land while the app is away; fold them in on each return.
-            // Same moment, sweep any legacy padlock wake pushes still sitting
-            // in Notification Center. Local Allow Access banners are not
-            // pushes, so this does not take one the person is looking at.
             if phase == .active {
                 EntityDeduplicator.dedupeAll(in: AppModelContainer.shared.mainContext)
-                DMPollingService.shared.removeWakePushBanners()
                 NostrConnectService.shared.startListening()
                 // The relay sockets are rebuilt on this same return; fetch what
                 // arrived while Studio was away without waiting on them.
@@ -92,8 +87,9 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = NotificationDelegate.shared
 
-        // Wrist Approval: Approve/Reject actions on proof-challenge banners.
-        // iOS mirrors these to the watch as a popup with the same buttons.
+        // Allow Access actions on this iPhone or iPad. The independent Watch
+        // app registers the same category on its own notification center.
+        // Approvals on Watch suppresses these banners here.
         UNUserNotificationCenter.current().setNotificationCategories([
             ProofApprovalService.makeCategory(),
         ])
@@ -120,10 +116,8 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         }
         scheduleDMRefresh()
 
-        // InboxSignal wake-up relay: CloudKit subscription pushes (written by
-        // the user's other device when a gift wrap lands) arrive as remote
-        // notifications. CloudKit manages the APNs token itself; we only need
-        // registration to have happened.
+        // Courier Bridge content-free wakes arrive as remote notifications.
+        // The token is retained for the patron's own bridge.
         application.registerForRemoteNotifications()
         return true
     }
@@ -133,9 +127,8 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
     ) {
         // Retain the token for the patron-operated Courier Bridge. Operators
-        // never see it — the patron hands it to their own Bridge out-of-band
-        // (design/courier-bridge.md). CloudKit still manages its own token use
-        // for InboxSignal; this is the always-on path for a solo locked device.
+        // never see it — the patron hands it to their own bridge out-of-band
+        // (design/courier-bridge.md). The log keeps a prefix, never the token.
         let registration = CourierBridgeWake.makeRegistration(
             deviceToken: deviceToken,
             environment: Self.apsEnvironment,
@@ -157,50 +150,32 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         TrafficLogger.shared.log(.error, label: "CourierBridge", detail: "APNs registration failed: \(error.localizedDescription)")
     }
 
-    /// Remote-notification receipt. Two lawful wake sources drain the same way:
+    /// Remote-notification receipt.
     ///
-    /// 1. **Courier Bridge** (pricing-studio#139) — patron-operated always-on
-    ///    process sends a content-free APNs wake when a proof-request DM lands
-    ///    while Studio is backgrounded/terminated. No peer device required.
-    /// 2. **InboxSignal** — CloudKit subscription push from another of the
-    ///    user's already-foregrounded devices (best-effort multi-device helper).
-    ///
-    /// Anything else is ignored. Same ~30s budget and exactly-once completion
-    /// rules as the BGAppRefresh path.
+    /// A Courier Bridge content-free wake (pricing-studio#139) asks this
+    /// iPhone to drain relays and open the ciphertext itself. Anything else
+    /// is ignored. The Watch does not use this path: it fetches over HTTPS.
+    /// Same ~30s budget and exactly-once completion rules as BGAppRefresh.
     func application(
         _ application: UIApplication,
         didReceiveRemoteNotification userInfo: [AnyHashable: Any],
         fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
     ) {
-        if CourierBridgeWake.isContentFreeWake(userInfo) {
-            let reason = CourierBridgeWake.reason(in: userInfo) ?? "unspecified"
-            TrafficLogger.shared.log(
-                .inbound,
-                label: "CourierBridge",
-                detail: "content-free wake received (reason=\(reason)); draining relays"
-            )
-            Self.runWakeDrain(completionHandler: completionHandler)
-            return
-        }
-
-        guard let note = CKNotification(fromRemoteNotificationDictionary: userInfo),
-              let subscriptionID = note.subscriptionID,
-              InboxSignalService.knownSubscriptionIDs.contains(subscriptionID) else {
-            TrafficLogger.shared.log(.error, label: "Wake", detail: "push ignored (not Courier Bridge or InboxSignal)")
+        guard CourierBridgeWake.isContentFreeWake(userInfo) else {
+            TrafficLogger.shared.log(.error, label: "Wake", detail: "push ignored (not a Courier Bridge wake)")
             completionHandler(.noData)
             return
         }
-
-        TrafficLogger.shared.log(.inbound, label: "InboxSignal", detail: "push received (\(subscriptionID)); draining")
-
-        // The wake is silent (or, for a legacy alert subscription, about to
-        // be removed). Do not mark the event announced here: that used to
-        // keep the drain from posting Allow Access, and then the padlock
-        // removal left nothing on the wrist. The drain posts the one banner.
+        let reason = CourierBridgeWake.reason(in: userInfo) ?? "unspecified"
+        TrafficLogger.shared.log(
+            .inbound,
+            label: "CourierBridge",
+            detail: "content-free wake received (reason=\(reason)); draining relays"
+        )
         Self.runWakeDrain(completionHandler: completionHandler)
     }
 
-    /// Shared drain + latch for Bridge and InboxSignal wakes.
+    /// Drain + latch for a Courier Bridge wake.
     private static func runWakeDrain(
         completionHandler: @escaping (UIBackgroundFetchResult) -> Void
     ) {
@@ -317,10 +292,10 @@ private final class NotificationDelegate: NSObject, UNUserNotificationCenterDele
         completionHandler(actionable ? [.banner, .list, .sound, .badge] : [])
     }
 
-    /// Wrist Approval actions. A watch tap forwards here with the app in the
-    /// background and the iPhone typically still locked — everything needed
-    /// to reply travels in the notification's userInfo, and the nsec is
-    /// readable while locked (AfterFirstUnlock).
+    /// Allow Access actions on this iPhone. Everything needed to reply travels
+    /// in the notification's userInfo, and the nsec is readable while locked
+    /// (AfterFirstUnlock). The Watch signs its own replies and does not
+    /// forward taps here.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,

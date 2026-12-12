@@ -123,6 +123,36 @@ final class NostrNotificationPreferencesTests: XCTestCase {
         }
     }
 
+    func testApprovalsOnWatchSuppressesAllowAccessOnThisDevice() {
+        for mode in NostrNotificationPreferences.Mode.allCases {
+            for muted in [false, true] {
+                XCTAssertFalse(
+                    NostrNotificationPreferences.shouldPostBanner(
+                        .approval, mode: mode, actorMuted: muted, approvalsOnWatch: true
+                    ),
+                    "\(mode) must not post Allow Access on iPhone/iPad when the Watch owns it"
+                )
+            }
+        }
+        XCTAssertTrue(
+            NostrNotificationPreferences.shouldPostBanner(
+                .traffic, mode: .deduplicated, actorMuted: false, approvalsOnWatch: true
+            ),
+            "ordinary DM banners stay under the existing mode when Approvals on Watch is on"
+        )
+        XCTAssertFalse(
+            NostrNotificationPreferences.shouldPostBanner(
+                .traffic, mode: .deduplicated, actorMuted: true, approvalsOnWatch: true
+            )
+        )
+        XCTAssertTrue(
+            NostrNotificationPreferences.shouldPostBanner(
+                .approval, mode: .deduplicated, actorMuted: false, approvalsOnWatch: false
+            ),
+            "the default keeps Allow Access banners on this device"
+        )
+    }
+
     func testOffSilencesTrafficAndApprovals() {
         for muted in [false, true] {
             XCTAssertFalse(

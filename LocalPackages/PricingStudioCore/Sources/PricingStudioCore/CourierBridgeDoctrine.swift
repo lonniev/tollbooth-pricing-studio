@@ -91,6 +91,45 @@ public enum CourierBridgeDoctrine: Sendable {
     /// On-device long-lived relay sockets are not a viable always-on path.
     public static let onDeviceLongLivedRelayIsViable: Bool = false
 
+    // MARK: - Rule 5 — where ciphertext moves, and where it is opened
+
+    /// Decrypt of the kind-1059 rumor and #243 provenance verification stay
+    /// on the device that will show Allow Access. The bridge never opens the
+    /// wrap.
+    public static let payloadDecryptAndProvenanceOnDevice: Bool = true
+
+    /// The independent watchOS app does not open a relay WebSocket.
+    /// watchOS TN3135 blocks that socket. Ciphertext fetch and signed-reply
+    /// publish go over HTTPS to the patron-operated `tollbooth-watchifier`.
+    public static let watchifierComponent: String = "tollbooth-watchifier"
+
+    /// How the watch reaches relays. Raw WebSockets are rejected.
+    public enum WatchCiphertextTransport: String, Sendable, Codable, CaseIterable {
+        /// `GET /pending` and `POST /publish` on tollbooth-watchifier.
+        case watchifierHTTPS = "watchifier_https"
+        /// Forbidden on watchOS (TN3135).
+        case rawRelayWebSocket = "raw_relay_websocket"
+    }
+
+    public static let watchCiphertextTransport: WatchCiphertextTransport = .watchifierHTTPS
+
+    /// watchOS must not hold a raw relay WebSocket (TN3135).
+    public static let rawRelayWebSocketAllowedOnWatchOS: Bool = false
+
+    /// Optional outer tag on a kind-1059 approval wrap. The rumor stays
+    /// encrypted; the tag only lets a bridge select approval wraps. Operators
+    /// may omit it. Absence is not a reason to drop a wrap.
+    public static let approvalOnlyOuterTag: [String] = ["t", "dpyc-approval"]
+
+    /// Whether `tags` carries the optional approval-only outer tag.
+    public static func carriesApprovalOnlyOuterTag(_ tags: [[String]]) -> Bool {
+        tags.contains { tag in
+            tag.count >= 2
+                && tag[0] == approvalOnlyOuterTag[0]
+                && tag[1] == approvalOnlyOuterTag[1]
+        }
+    }
+
     // MARK: - Predicates
 
     /// Whether `who` may run the bridge and hold device tokens.

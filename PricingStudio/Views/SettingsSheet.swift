@@ -21,6 +21,9 @@ struct SettingsSheet: View {
     @State private var keySaveStatus: String?
     @State private var pollInterval: Double = DMPollingService.shared.pollIntervalSeconds
     @State private var notificationMode: DMPollingService.NotificationMode = DMPollingService.shared.notificationMode
+    @State private var watchifierURL: String = WatchifierPreferences.load().bridgeURLString
+    @State private var approvalsOnWatch: Bool = WatchifierPreferences.approvalsOnWatchEnabled()
+    @State private var watchifierURLError: String?
 
     // Per-role model slugs (not secret — UserDefaults)
     @State private var owlSlug: String = ModelRoleSettings.slug(for: .owl)
@@ -147,7 +150,51 @@ struct SettingsSheet: View {
                 } header: {
                     Label("Notifications", systemImage: "bell")
                 } footer: {
-                    Text("Allow Access uses its own banner. Off is the only mode that silences it. Muting one identity, under that identity, silences ordinary DMs only.")
+                    Text("Allow Access uses its own banner. Off is the only mode that silences it. Muting one identity, under that identity, silences ordinary DMs only. Approvals on Watch, below, keeps Allow Access off this iPhone and iPad.")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                // MARK: - Watchifier
+
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Watchifier URL")
+                            .font(.subheadline.weight(.semibold))
+                        TextField(WatchifierPreferences.productionBridgeURLString, text: $watchifierURL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                            .textContentType(.URL)
+                            .font(.system(.body, design: .monospaced))
+                            .onChange(of: watchifierURL) {
+                                if WatchifierPreferences.setBridgeURLString(watchifierURL) == nil {
+                                    watchifierURLError = nil
+                                }
+                            }
+                            .onSubmit { persistWatchifierURL() }
+                    }
+                    Toggle(isOn: $approvalsOnWatch) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Approvals on Watch")
+                            Text("Allow Access banners stay on the Watch. This iPhone and iPad stay quiet for those banners.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .onChange(of: approvalsOnWatch) {
+                        WatchifierPreferences.setApprovalsOnWatchEnabled(approvalsOnWatch)
+                    }
+                    Text(watchifierStatusText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                } header: {
+                    Label("Watchifier (Apple Watch)", systemImage: "applewatch")
+                } footer: {
+                    Text("The Watch fetches encrypted Allow Access requests over HTTPS and signs the reply on the Watch. Ordinary DM banners on this device follow the mode above.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -162,7 +209,39 @@ struct SettingsSheet: View {
                 owlSlug = ModelRoleSettings.slug(for: .owl)
                 advisorSlug = ModelRoleSettings.slug(for: .advisor)
                 adversarySlug = ModelRoleSettings.slug(for: .adversary)
+                let watch = WatchifierPreferences.load()
+                watchifierURL = watch.bridgeURLString
+                approvalsOnWatch = watch.approvalsOnWatchEnabled
             }
+        }
+    }
+
+    private var watchifierStatusText: String {
+        let prefs = WatchifierPreferences.load()
+        var lines: [String] = []
+        if approvalsOnWatch {
+            lines.append("Allow Access banners stay off this iPhone and iPad.")
+        } else {
+            lines.append("Allow Access banners still appear on this iPhone and iPad.")
+        }
+        if let preview = prefs.registeredTokenPreview {
+            lines.append("A Watch token is saved (\(preview)).")
+        } else {
+            lines.append("The Watch registers its own APNs token with Watchifier.")
+        }
+        if let at = prefs.lastRegisteredAt {
+            lines.append("Last registration \(at.formatted(date: .abbreviated, time: .shortened)).")
+        }
+        if let error = watchifierURLError ?? prefs.lastError, !error.isEmpty {
+            lines.append(error)
+        }
+        return lines.joined(separator: " ")
+    }
+
+    private func persistWatchifierURL() {
+        watchifierURLError = WatchifierPreferences.setBridgeURLString(watchifierURL)
+        if watchifierURLError == nil {
+            watchifierURL = WatchifierPreferences.load().bridgeURLString
         }
     }
 

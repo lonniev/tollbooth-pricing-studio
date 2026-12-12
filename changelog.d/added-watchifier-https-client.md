@@ -1,0 +1,1 @@
+- Pricing Studio Watch is an independent app. It fetches encrypted Allow Access requests and publishes the signed reply over HTTPS through tollbooth-watchifier, because watchOS cannot hold a relay socket. Settings has a Watchifier URL and an Approvals on Watch switch that keeps Allow Access banners off the iPhone and iPad. The watch source is not in the iOS archive.
