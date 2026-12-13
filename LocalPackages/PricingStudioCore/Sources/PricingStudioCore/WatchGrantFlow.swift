@@ -45,8 +45,10 @@ public enum WatchRootRouting {
 /// How long a Grant or Decline sentence stays on the face.
 ///
 /// `refresh()` runs when the app becomes active and when a wake arrives.
-/// Without this hold, that refresh clears `outcomeNote` in the same turn as
-/// the tap and the wrist jumps straight to All Clear.
+/// Those calls share one in-flight poll, so a burst of them cannot clear
+/// this hold early or hammer Watchifier. Without the hold, a refresh would
+/// clear `outcomeNote` in the same turn as the tap and the wrist would
+/// jump straight to All Clear.
 public struct WatchOutcomeHold: Equatable, Sendable {
     /// Long enough to read one sentence on a watch, short enough that All
     /// Clear is the resting face. Kept inside the 2–3 second window.

@@ -130,7 +130,14 @@ blocks a raw relay WebSocket. The watch therefore does not run
 
 1. `POST /register` — this Watch's APNs token, NIP-98 signed by the Patron.
 2. On a content-free APNs wake, or when the app is foregrounded,
-   `GET /pending` returns raw kind-1059 ciphertext.
+   `GET /pending` returns raw kind-1059 ciphertext. Those calls are
+   single-flight: a burst of `.task` restarts, `applicationDidBecomeActive`,
+   or token callbacks shares one in-flight request and will not start
+   another until `CourierBridgeDoctrine.minimumPendingSpacing` (and, after
+   a successful registration of the same token,
+   `minimumRegisterSpacing`). A cancelled request is not an outage. A
+   transport blip retries with bounded backoff and does not cover a grant
+   that another key already loaded.
 3. The Watch decrypts and checks provenance **on device**
    (`DPYCAuthKit` + `ProofApprovalService.classify` + #243).
 4. A signed NIP-59 reply goes out with `POST /publish`.
@@ -196,6 +203,7 @@ quietly reverse them:
 5. Decrypt and provenance verification happen **on device**. The watch fetches kind-1059 ciphertext and publishes signed replies over **HTTPS** via `tollbooth-watchifier` (watchOS TN3135 blocks a raw relay WebSocket). An optional `["t", "dpyc-approval"]` outer tag may mark an approval wrap.
 6. Preferred Watch topology is an **independent watchOS app** with its own token. No `WatchConnectivity`.
 7. **Reject** may complete locked; **Accept** requires unlock.
+8. The Watch must not hammer `tollbooth-watchifier`. Pending polls and registrations are single-flight and at least `minimumPendingSpacing` apart. The same device token is not registered again within `minimumRegisterSpacing` of a success. The foreground cadence is slower than that floor.
 
 ---
 

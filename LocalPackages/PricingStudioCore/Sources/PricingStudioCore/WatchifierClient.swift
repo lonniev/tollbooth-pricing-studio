@@ -54,6 +54,9 @@ public enum WatchifierClientError: Error, Equatable, Sendable, LocalizedError {
     case invalidSignedEvent
     case missingResolveEventId
     case signerFailed(String)
+    /// The caller's task was cancelled. Watchifier may still have answered
+    /// 200. This is not an outage and must not be shown on the face.
+    case cancelled
     case transport(String)
     case http(status: Int, code: String?, message: String)
     case decoding(String)
@@ -68,6 +71,8 @@ public enum WatchifierClientError: Error, Equatable, Sendable, LocalizedError {
             return "Watchifier needs the pending event id to clear the request."
         case .signerFailed(let message):
             return message
+        case .cancelled:
+            return "The request was cancelled."
         case .transport(let message):
             return message
         case .http(let status, _, let message):
@@ -298,6 +303,10 @@ public struct WatchifierClient: Sendable {
             header = try await signer.authorizationHeader(for: signed)
         } catch let error as WatchifierClientError {
             throw error
+        } catch is CancellationError {
+            throw WatchifierClientError.cancelled
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw WatchifierClientError.cancelled
         } catch {
             throw WatchifierClientError.signerFailed(
                 WatchifierPreferences.scrubbing(error.localizedDescription, deviceToken: token)
@@ -312,6 +321,10 @@ public struct WatchifierClient: Sendable {
             (data, response) = try await transport.data(for: signed)
         } catch let error as WatchifierClientError {
             throw error
+        } catch is CancellationError {
+            throw WatchifierClientError.cancelled
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw WatchifierClientError.cancelled
         } catch {
             throw WatchifierClientError.transport(
                 WatchifierPreferences.scrubbing(error.localizedDescription, deviceToken: token)

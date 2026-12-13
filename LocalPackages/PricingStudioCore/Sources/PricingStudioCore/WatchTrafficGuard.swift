@@ -1,0 +1,229 @@
+import Foundation
+
+/// How far apart the Watch may call tollbooth-watchifier.
+///
+/// The numbers that stop a burst live on `CourierBridgeDoctrine`. This policy
+/// adds the bounded backoff on top of that floor. A retry is never shorter
+/// than the floor, so a scheduled retry cannot sneak under the guard.
+public struct WatchTrafficPolicy: Equatable, Sendable {
+    public var minimumPendingInterval: TimeInterval
+    public var minimumRegisterInterval: TimeInterval
+    public var foregroundInterval: TimeInterval
+    public var backoffBase: TimeInterval
+    public var backoffCap: TimeInterval
+    public var maxTransportAttempts: Int
+
+    public init(
+        minimumPendingInterval: TimeInterval,
+        minimumRegisterInterval: TimeInterval,
+        foregroundInterval: TimeInterval,
+        backoffBase: TimeInterval,
+        backoffCap: TimeInterval,
+        maxTransportAttempts: Int
+    ) {
+        self.minimumPendingInterval = minimumPendingInterval
+        self.minimumRegisterInterval = minimumRegisterInterval
+        self.foregroundInterval = foregroundInterval
+        self.backoffBase = backoffBase
+        self.backoffCap = backoffCap
+        self.maxTransportAttempts = maxTransportAttempts
+    }
+
+    public static let standard = WatchTrafficPolicy(
+        minimumPendingInterval: CourierBridgeDoctrine.minimumPendingSpacing,
+        minimumRegisterInterval: CourierBridgeDoctrine.minimumRegisterSpacing,
+        foregroundInterval: CourierBridgeDoctrine.foregroundPendingSpacing,
+        backoffBase: CourierBridgeDoctrine.minimumPendingSpacing,
+        backoffCap: 30,
+        maxTransportAttempts: 4
+    )
+
+    /// Delay before another try after `attempt` consecutive transport failures.
+    /// Attempt 1 waits `backoffBase`, then the wait doubles, then it stops
+    /// at `backoffCap`. Nil once `maxTransportAttempts` is passed: the
+    /// foreground cadence is the only poll after that.
+    public func retryDelay(afterAttempt attempt: Int) -> TimeInterval? {
+        guard attempt >= 1, attempt <= maxTransportAttempts else { return nil }
+        var delay = backoffBase
+        var step = 1
+        while step < attempt {
+            delay *= 2
+            step += 1
+        }
+        return min(backoffCap, delay)
+    }
+}
+
+/// Result of asking the guard to run one Watchifier call.
+public enum WatchCadenceOutcome<Value: Sendable>: Sendable {
+    /// This caller started the work and owns the result.
+    case performed(Value)
+    /// Another caller was already in flight. This is that same result.
+    case shared(Value)
+    /// The minimum gap has not elapsed. Nothing was sent.
+    case suppressed(retryAfter: TimeInterval)
+}
+
+extension WatchCadenceOutcome: Equatable where Value: Equatable {}
+
+/// Single-flight gate for `GET /pending` and `POST /register`.
+///
+/// The Watch learns that it is active from more than one place: the Grant
+/// Proxy `.task`, `applicationDidBecomeActive`, and a content-free push.
+/// Each one used to start its own poll, and each poll wrote published state,
+/// which on watchOS made the scene resign and become active again. The
+/// in-flight `URLSession` was cancelled and the next poll started at once.
+///
+/// Callers share one in-flight task. The task is detached, so cancelling the
+/// caller's SwiftUI task does not cancel the request Watchifier is already
+/// answering. A finished call will not start another until the doctrine gap
+/// has elapsed. Registration of the same device token after a success waits
+/// the longer register gap.
+public actor WatchTrafficGuard {
+    /// A sleep that returns a hair early must not be treated as a burst,
+    /// and it must not be treated as a reason to spin.
+    private static let spacingTolerance: TimeInterval = 0.05
+
+    private let now: @Sendable () -> Date
+    private let policy: WatchTrafficPolicy
+
+    private var pendingFlight: Task<WatchApprovalRoster.PollReport, Never>?
+    private var lastPendingFinished: Date?
+    private var pendingTransientStreak = 0
+    private var pendingArrivals = 0
+
+    private var registerFlight: Task<WatchApprovalRoster.RegistrationReport, Never>?
+    private var lastRegisterFinished: Date?
+    private var lastRegisterKey: String?
+    private var lastRegisterSucceeded = false
+    private var registerTransientStreak = 0
+    private var registerArrivals = 0
+
+    public init(
+        now: @escaping @Sendable () -> Date = { Date() },
+        policy: WatchTrafficPolicy = .standard
+    ) {
+        self.now = now
+        self.policy = policy
+    }
+
+    /// `GET /pending` for every identity, once.
+    ///
+    /// Overlapping callers await the same detached task. A call that arrives
+    /// after that task finishes, and before `minimumPendingInterval`, does
+    /// not start another.
+    public func runPending(
+        _ operation: @escaping @Sendable () async -> WatchApprovalRoster.PollReport
+    ) async -> WatchCadenceOutcome<WatchApprovalRoster.PollReport> {
+        pendingArrivals += 1
+        if let flight = pendingFlight {
+            let value = await flight.value
+            return .shared(value)
+        }
+        let current = now()
+        if let retryAfter = spacingBlocks(policy.minimumPendingInterval, since: lastPendingFinished, at: current) {
+            return .suppressed(retryAfter: retryAfter)
+        }
+        let task = Task.detached { await operation() }
+        pendingFlight = task
+        let value = await task.value
+        pendingFlight = nil
+        lastPendingFinished = now()
+        return .performed(value)
+    }
+
+    /// `POST /register` for one device token, once.
+    ///
+    /// The same token will not be posted again inside `minimumRegisterInterval`
+    /// after a success. Any two attempts, including a failure and the next
+    /// try, are at least `minimumPendingInterval` apart. A call that arrives
+    /// while a post is in flight shares that post instead of starting another.
+    /// A different token can post once the floor has passed.
+    public func runRegister(
+        key: String,
+        _ operation: @escaping @Sendable () async -> WatchApprovalRoster.RegistrationReport
+    ) async -> WatchCadenceOutcome<WatchApprovalRoster.RegistrationReport> {
+        registerArrivals += 1
+        if let flight = registerFlight {
+            let value = await flight.value
+            return .shared(value)
+        }
+        let current = now()
+        if let retryAfter = registerBlock(key: key, at: current) {
+            return .suppressed(retryAfter: retryAfter)
+        }
+        let task = Task.detached { await operation() }
+        registerFlight = task
+        let value = await task.value
+        registerFlight = nil
+        lastRegisterFinished = now()
+        lastRegisterKey = key
+        if !value.registeredNpubs.isEmpty {
+            lastRegisterSucceeded = true
+            registerTransientStreak = 0
+        } else {
+            lastRegisterSucceeded = false
+        }
+        return .performed(value)
+    }
+
+    /// The wait before another pending try. Nil when the fast retries are
+    /// used up. The wait is never shorter than the pending floor.
+    public func notePendingTransportFailure() -> TimeInterval? {
+        pendingTransientStreak += 1
+        return backoffDelay(attempt: pendingTransientStreak, since: lastPendingFinished, floor: policy.minimumPendingInterval)
+    }
+
+    public func resetPendingBackoff() {
+        pendingTransientStreak = 0
+    }
+
+    /// The wait before another registration try. Nil when the fast retries
+    /// are used up.
+    public func noteRegisterTransportFailure() -> TimeInterval? {
+        registerTransientStreak += 1
+        return backoffDelay(attempt: registerTransientStreak, since: lastRegisterFinished, floor: policy.minimumPendingInterval)
+    }
+
+    public func resetRegisterBackoff() {
+        registerTransientStreak = 0
+    }
+
+    func enteredPendingCount() -> Int { pendingArrivals }
+
+    func enteredRegisterCount() -> Int { registerArrivals }
+
+    private func backoffDelay(attempt: Int, since last: Date?, floor: TimeInterval) -> TimeInterval? {
+        guard let backoff = policy.retryDelay(afterAttempt: attempt) else { return nil }
+        let remaining = spacingBlocks(floor, since: last, at: now()) ?? 0
+        return max(backoff, remaining)
+    }
+
+    /// Nil when a new attempt is allowed. Otherwise the time left in the gap.
+    private func spacingBlocks(_ interval: TimeInterval, since last: Date?, at time: Date) -> TimeInterval? {
+        guard let last else { return nil }
+        let remaining = interval - time.timeIntervalSince(last)
+        guard remaining > Self.spacingTolerance else { return nil }
+        return remaining
+    }
+
+    private func registerBlock(key: String, at time: Date) -> TimeInterval? {
+        let floor = spacingBlocks(policy.minimumPendingInterval, since: lastRegisterFinished, at: time)
+        let success: TimeInterval?
+        if lastRegisterSucceeded, lastRegisterKey == key {
+            success = spacingBlocks(policy.minimumRegisterInterval, since: lastRegisterFinished, at: time)
+        } else {
+            success = nil
+        }
+        switch (floor, success) {
+        case let (left?, right?):
+            return max(left, right)
+        case let (left?, nil):
+            return left
+        case let (nil, right?):
+            return right
+        case (nil, nil):
+            return nil
+        }
+    }
+}

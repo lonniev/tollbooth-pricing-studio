@@ -110,6 +110,35 @@ final class CourierBridgeDoctrineTests: XCTestCase {
         XCTAssertFalse(CourierBridgeDoctrine.carriesApprovalOnlyOuterTag([]))
     }
 
+    func testWatchTrafficHasAFloorSoTheWristCannotHammerWatchifier() {
+        XCTAssertGreaterThanOrEqual(CourierBridgeDoctrine.minimumPendingSpacing, 5)
+        XCTAssertGreaterThan(
+            CourierBridgeDoctrine.minimumRegisterSpacing,
+            CourierBridgeDoctrine.minimumPendingSpacing
+        )
+        XCTAssertGreaterThan(
+            CourierBridgeDoctrine.foregroundPendingSpacing,
+            CourierBridgeDoctrine.minimumPendingSpacing,
+            "The open-face cadence must be slower than the floor that stops a burst"
+        )
+        XCTAssertEqual(
+            WatchTrafficPolicy.standard.minimumPendingInterval,
+            CourierBridgeDoctrine.minimumPendingSpacing
+        )
+        XCTAssertEqual(
+            WatchTrafficPolicy.standard.minimumRegisterInterval,
+            CourierBridgeDoctrine.minimumRegisterSpacing
+        )
+        XCTAssertEqual(
+            WatchTrafficPolicy.standard.foregroundInterval,
+            CourierBridgeDoctrine.foregroundPendingSpacing
+        )
+        XCTAssertGreaterThanOrEqual(
+            WatchTrafficPolicy.standard.backoffBase,
+            CourierBridgeDoctrine.minimumPendingSpacing
+        )
+    }
+
     func testRejectMayCompleteLockedAcceptRequiresUnlock() {
         XCTAssertTrue(CourierBridgeDoctrine.mayComplete(.rejectWhileLocked))
         XCTAssertTrue(CourierBridgeDoctrine.mayComplete(.acceptRequiresUnlock))

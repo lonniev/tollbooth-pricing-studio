@@ -4,6 +4,7 @@ import SwiftUI
 /// Pending proxy grants only. One request is the decision. Two or more are a queue.
 struct WatchApprovalQueueView: View {
     @ObservedObject var center: WatchApprovalCenter
+    private static let foregroundPoll = "grant-proxy-foreground"
     /// Set when a row in the two-or-more queue is open. One pending request
     /// does not use this: that decision is the root.
     @State private var openedEventId: String?
@@ -51,7 +52,10 @@ struct WatchApprovalQueueView: View {
                 self.openedEventId = nil
             }
         }
-        .task { await center.refresh() }
+        // A constant id keeps this loop across body refreshes. The guard
+        // still collapses a restart: cancelling this task does not cancel
+        // the URLSession call, and the next loop shares it.
+        .task(id: Self.foregroundPoll) { await center.maintainWhileActive() }
     }
 
     private var list: some View {

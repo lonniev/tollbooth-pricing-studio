@@ -154,6 +154,89 @@ final class WatchApprovalRosterTests: XCTestCase {
         XCTAssertEqual(report.failed.map(\.npub), [firstNpub])
         XCTAssertEqual(report.batches.map(\.ownerNpub), [patronNpub])
         XCTAssertEqual(report.batches.first?.events.map(\.id), ["from-patron"])
+        XCTAssertEqual(report.failed.first?.kind, .terminal)
+    }
+
+    func testCancelledFetchIsNotAFailureAndTheOtherKeyIsKept() async {
+        let cancelled = FakeBridge(npub: firstNpub)
+        cancelled.fetchError = URLError(.cancelled)
+        let ok = FakeBridge(npub: patronNpub)
+        ok.pending = [wrap(id: "from-patron")]
+
+        let report = await WatchApprovalRoster.poll([cancelled, ok])
+        XCTAssertTrue(report.failed.isEmpty, "cancellation must not be a failure the face can show")
+        XCTAssertEqual(report.cancelledCount, 1)
+        XCTAssertEqual(report.batches.map(\.ownerNpub), [patronNpub])
+        XCTAssertEqual(report.batches.first?.events.map(\.id), ["from-patron"])
+        XCTAssertEqual(
+            WatchPollPresentation.faceUpdate(
+                failed: report.failed.map(\.fault),
+                successfulKeyCount: report.batches.count,
+                loadedItemCount: 0
+            ),
+            .clear
+        )
+        XCTAssertNil(
+            WatchPollPresentation.replacementItems(successfulKeyCount: 0, merged: ["loaded"]),
+            "a poll with no successful key must not replace items already on the wrist"
+        )
+    }
+
+    func testCancellationErrorIsNotAFailure() async {
+        let cancelled = FakeBridge(npub: firstNpub)
+        cancelled.fetchError = CancellationError()
+        let report = await WatchApprovalRoster.poll([cancelled])
+        XCTAssertTrue(report.failed.isEmpty)
+        XCTAssertEqual(report.cancelledCount, 1)
+        XCTAssertTrue(report.batches.isEmpty)
+        XCTAssertEqual(
+            WatchPollPresentation.followUp(successfulKeyCount: 0, failed: [], cancelledCount: 1),
+            .retryTransport
+        )
+    }
+
+    func testCancelledRegisterIsNotAFailureAndTheOtherKeyStillRegisters() async {
+        let cancelled = FakeBridge(npub: firstNpub)
+        cancelled.registerError = URLError(.cancelled)
+        let ok = FakeBridge(npub: patronNpub)
+        let report = await WatchApprovalRoster.registerAll(
+            [cancelled, ok],
+            deviceToken: token,
+            environment: .production,
+            bundleId: bundleId,
+            relays: []
+        )
+        XCTAssertEqual(report.registeredNpubs, [patronNpub])
+        XCTAssertTrue(report.failed.isEmpty)
+        XCTAssertEqual(report.cancelledCount, 1)
+        XCTAssertEqual(cancelled.registerCount, 1)
+        XCTAssertEqual(ok.registerCount, 1)
+    }
+
+    func testOneKeyTransportFailureStaysTransientAndKeepsTheOtherBatch() async {
+        let down = FakeBridge(npub: firstNpub)
+        down.fetchError = WatchifierClientError.transport(
+            "The Internet connection appears to be offline."
+        )
+        let ok = FakeBridge(npub: patronNpub)
+        ok.pending = [wrap(id: "from-patron")]
+        let report = await WatchApprovalRoster.poll([down, ok])
+        XCTAssertEqual(report.failed.map(\.kind), [.transient])
+        XCTAssertEqual(report.failed.map(\.npub), [firstNpub])
+        XCTAssertEqual(report.batches.map(\.ownerNpub), [patronNpub])
+        XCTAssertEqual(
+            WatchPollPresentation.faceUpdate(
+                failed: report.failed.map(\.fault),
+                successfulKeyCount: report.batches.count,
+                loadedItemCount: 0
+            ),
+            .clear
+        )
+        let kept = WatchPollPresentation.replacementItems(
+            successfulKeyCount: report.batches.count,
+            merged: report.batches.flatMap { $0.events.map(\.id) }
+        )
+        XCTAssertEqual(kept, ["from-patron"])
     }
 
     func testPrepareRefusesAnInFlightOrEmptyEventAndEnablesControls() throws {
