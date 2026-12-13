@@ -1,0 +1,2 @@
+- The Watch face keeps "Watching 1 identity · Connected" (or the plural) when a saved key is skipped and another identity is connected. The skip stays in diagnostics. When no key can connect, the face says to open Pricing Studio on iPhone and sync the keys.
+- The Watch approval screen is titled "Grant Proxy?" and sits just below the clock. Pairing, an expired offer, and the wrist notification use the same words.

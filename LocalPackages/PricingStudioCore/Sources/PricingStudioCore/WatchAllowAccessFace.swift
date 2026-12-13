@@ -1,35 +1,45 @@
 import Foundation
 
-/// Wording for the Watch Allow Access screen.
+/// Wording for the Watch Grant Proxy screen.
 ///
-/// Technical Watchifier failures stay in `watchifier.lastError`. The strings
-/// here are the only ones that belong on the watch face.
+/// Technical Watchifier failures, and a saved key that was skipped, stay in
+/// `watchifier.lastError`. The strings here are the only ones that belong on
+/// the watch face, and each one is either the connected state or something
+/// the person can act on.
 public enum WatchAllowAccessFace {
 
+    public static let screenTitle = "Grant Proxy?"
     public static let allClearTitle = "All Clear"
     public static let allClearBody = "No access requests right now. When an app asks for your sign-off, your Watch will tap you here."
     public static let approved = "Approved."
     public static let rejected = "Rejected."
-    public static let keysNeedAttention = "Some saved keys need attention"
+    /// No saved key can register. Shown instead of a connected footer.
+    public static let syncKeysOnPhone = "Open Pricing Studio on iPhone to sync your keys."
     public static let notificationRegistrationFailed = "This Watch couldn't register for notifications."
 
     private static let signInFailed = "Sign-in didn't go through. Check the saved keys on your iPhone."
-    private static let unreachable = "Couldn't reach Allow Access. Your Watch will try again."
-    private static let unavailable = "Allow Access is unavailable right now. Your Watch will try again."
-    private static let unreadable = "The reply from Allow Access couldn't be read."
+    private static let unreachable = "Couldn't reach Grant Proxy. Your Watch will try again."
+    private static let unavailable = "Grant Proxy is unavailable right now. Your Watch will try again."
+    private static let unreadable = "The reply from Grant Proxy couldn't be read."
     private static let generic = "Something went wrong. Your Watch will try again."
 
     public static func isDecision(_ text: String) -> Bool {
         text == approved || text == rejected
     }
 
-    /// "Watching 1 identity · Connected", the plural, or the key-attention line.
-    /// Nil when there is nothing to watch and the saved keys are fine.
+    /// "Watching 1 identity · Connected", or the plural, when at least one
+    /// identity is on the wrist. A skipped key does not change that line —
+    /// the count stays in diagnostics.
+    ///
+    /// When none can connect, `syncKeysOnPhone`. Nil when there is nothing
+    /// to watch and the saved keys are fine (the pairing screen covers that).
     public static func readinessFooter(identityCount: Int, keysNeedAttention: Bool) -> String? {
-        if keysNeedAttention { return Self.keysNeedAttention }
-        guard identityCount > 0 else { return nil }
-        let noun = identityCount == 1 ? "identity" : "identities"
-        return "Watching \(identityCount) \(noun) · Connected"
+        if identityCount > 0 {
+            let noun = identityCount == 1 ? "identity" : "identities"
+            return "Watching \(identityCount) \(noun) · Connected"
+        }
+        guard keysNeedAttention else { return nil }
+        return syncKeysOnPhone
     }
 
     public static func message(forTechnical detail: String) -> String {

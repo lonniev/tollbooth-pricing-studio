@@ -1,7 +1,13 @@
 import DPYCAuthKit
 import Foundation
+import os
 import PricingStudioCore
 import UserNotifications
+
+private let watchApprovalLogger = Logger(
+    subsystem: "com.tollbooth.dpyc.PricingStudio.watchkitapp",
+    category: "WatchApproval"
+)
 
 /// One Allow Access request the Watch has decrypted and classified.
 struct WatchApprovalItem: Identifiable, Equatable {
@@ -40,7 +46,7 @@ struct WatchApprovalItem: Identifiable, Equatable {
     }
 }
 
-/// Decrypts kind-1059 wraps on the Watch, shows Allow Access, and publishes
+/// Decrypts kind-1059 wraps on the Watch, shows Grant Proxy, and publishes
 /// the signed NIP-59 reply through tollbooth-watchifier.
 ///
 /// Every Keychain identity is registered and polled. A request for a Patron
@@ -50,7 +56,7 @@ struct WatchApprovalItem: Identifiable, Equatable {
 final class WatchApprovalCenter: ObservableObject {
     static let shared = WatchApprovalCenter()
 
-    static let pairingMessage = "Open Pricing Studio on your iPhone after Keychain Sharing is on. This Watch signs Allow Access once your Patron key is in the shared Keychain group."
+    static let pairingMessage = "Open Pricing Studio on your iPhone after Keychain Sharing is on. This Watch can grant proxy once your Patron key is in the shared Keychain group."
     static let offerSeconds: TimeInterval = 2 * 60 * 60
     private static let relayKey = "watchifier.relayURLs"
 
@@ -62,11 +68,12 @@ final class WatchApprovalCenter: ObservableObject {
     /// Plain failure wording. The raw Watchifier string stays in `watchifier.lastError`.
     @Published private(set) var faceNotice: String?
     @Published private(set) var identityCount = 0
-    @Published private(set) var keysNeedAttention = false
     /// Event id whose Approve tap is waiting on `POST /publish`.
     @Published private(set) var submittingEventId: String?
 
     private var skippedInvalidCount = 0
+    /// Last skip note already written to the log, so a refresh does not repeat it.
+    private var loggedSkipNote: String?
     private var resolved = WatchResolvedEvents()
     /// Local notifications already posted. A refresh must not post these again.
     private var notified = WatchNotifiedEvents()
@@ -156,7 +163,7 @@ final class WatchApprovalCenter: ObservableObject {
     @discardableResult
     func approve(_ item: WatchApprovalItem, duration: String? = nil) async -> Bool {
         guard !item.isExpired else {
-            noteDecision("This Allow Access offer has expired.")
+            noteDecision("This proxy offer has expired.")
             return false
         }
         let chosen = duration ?? item.duration
@@ -361,7 +368,7 @@ final class WatchApprovalCenter: ObservableObject {
         return WatchApprovalItem(
             id: nonce,
             notificationID: "proof-\(nonce)",
-            operatorName: "Allow Access",
+            operatorName: WatchAllowAccessFace.screenTitle,
             reason: "",
             duration: duration,
             durationOptions: [duration],
@@ -415,7 +422,7 @@ final class WatchApprovalCenter: ObservableObject {
             guard let item = pending[eventId] else { continue }
             notified.insert(eventId, now: now)
             let content = UNMutableNotificationContent()
-            content.title = "Allow Access"
+            content.title = WatchAllowAccessFace.screenTitle
             content.subtitle = item.operatorName
             content.body = item.reason
             content.sound = .default
@@ -491,12 +498,14 @@ final class WatchApprovalCenter: ObservableObject {
     }
 
     /// Raw failure strings go to `watchifier.lastError`. The face gets a plain sentence.
+    /// A skipped key is logged and stored there too, and does not change the face
+    /// while another identity is connected.
     private func present(_ failures: [String]) {
         let raws = failures.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         let skippedNote = PatronIdentityFilter.diagnosticNote(skippedInvalidCount: skippedInvalidCount)
+        logSkippedKeys(skippedNote)
         if raws.isEmpty {
             faceNotice = nil
-            keysNeedAttention = skippedInvalidCount > 0
             WatchifierPreferences.setLastError(skippedNote)
             return
         }
@@ -506,31 +515,36 @@ final class WatchApprovalCenter: ObservableObject {
         }
         WatchifierPreferences.setLastError(diagnostic)
         faceNotice = WatchAllowAccessFace.message(forTechnical: raws)
-        keysNeedAttention = skippedInvalidCount > 0 || raws.contains { WatchAllowAccessFace.suggestsKeyAttention($0) }
     }
 
     private func showUnusableKeys() {
         pairingNeeded = false
         items = []
         identityCount = 0
-        keysNeedAttention = true
-        faceNotice = "Open Pricing Studio on your iPhone and check the saved keys."
+        faceNotice = WatchAllowAccessFace.syncKeysOnPhone
         outcomeNote = nil
         hasLoadedIdentities = true
-        WatchifierPreferences.setLastError(
-            PatronIdentityFilter.diagnosticNote(skippedInvalidCount: skippedInvalidCount)
-        )
+        let note = PatronIdentityFilter.diagnosticNote(skippedInvalidCount: skippedInvalidCount)
+        logSkippedKeys(note)
+        WatchifierPreferences.setLastError(note)
     }
 
     private func showPairing() {
         pairingNeeded = true
         items = []
         identityCount = 0
-        keysNeedAttention = false
         faceNotice = nil
         outcomeNote = nil
         hasLoadedIdentities = true
         WatchifierPreferences.setLastError(Self.pairingMessage)
+    }
+
+    /// Count only. The note never includes an npub or an nsec.
+    private func logSkippedKeys(_ note: String?) {
+        guard note != loggedSkipNote else { return }
+        loggedSkipNote = note
+        guard let note else { return }
+        watchApprovalLogger.notice("\(note, privacy: .public)")
     }
 
     private func noteDecision(_ text: String) {
@@ -541,10 +555,15 @@ final class WatchApprovalCenter: ObservableObject {
 
     private func record(_ error: Error) {
         let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        WatchifierPreferences.setLastError(message)
+        let skippedNote = PatronIdentityFilter.diagnosticNote(skippedInvalidCount: skippedInvalidCount)
+        logSkippedKeys(skippedNote)
+        if let skippedNote {
+            WatchifierPreferences.setLastError(skippedNote + "\n" + message)
+        } else {
+            WatchifierPreferences.setLastError(message)
+        }
         decisionEpoch += 1
         outcomeNote = nil
         faceNotice = WatchAllowAccessFace.message(forTechnical: message)
-        keysNeedAttention = skippedInvalidCount > 0 || WatchAllowAccessFace.suggestsKeyAttention(message)
     }
 }
