@@ -254,8 +254,9 @@ final class WatchPendingFocusTests: XCTestCase {
             WatchFocusedFetchDisposition.disposition(.shared(report), leaderWasFocused: false, sharedWait: floor),
             .rearm(after: floor)
         )
+        let held = WatchCadenceOutcome<WatchApprovalRoster.PollReport>.suppressed(retryAfter: 2)
         XCTAssertEqual(
-            WatchFocusedFetchDisposition.disposition(.suppressed(retryAfter: 2), leaderWasFocused: false, sharedWait: floor),
+            WatchFocusedFetchDisposition.disposition(held, leaderWasFocused: false, sharedWait: floor),
             .rearm(after: 2)
         )
         XCTAssertEqual(
@@ -382,7 +383,7 @@ final class WatchPendingFocusTests: XCTestCase {
         XCTAssertEqual(found.record?.state, .presented)
         XCTAssertEqual(found.record?.attempts, 1)
         XCTAssertNil(found.command)
-        XCTAssertEqual(screen(itemCount: 1, hasCompletedRefresh: false, focus: .presented), .decision)
+        XCTAssertEqual(screen(hasCompletedRefresh: false, itemCount: 1, focus: .presented), .decision)
         record = found.record
         let ignored = WatchPendingFocusMachine.reduce(record, .cancelled, now: pushedAt)
         XCTAssertEqual(ignored.record?.state, .presented, "a late cancel must not reopen a request already on screen")
