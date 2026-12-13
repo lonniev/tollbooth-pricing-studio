@@ -29,14 +29,14 @@ final class WatchNotificationTests: XCTestCase {
     }
 
     func testPushAcceptsSnakeCaseEventIdAndAJsonStringObject() {
-        let json = "{\"event_id\":\"\(eventId)\",\"recipient\":\"\(npub)\"}"
+        let json = "{\"event_id\":\"\(eventId)\",\"recipient\":\"\(pubkey)\"}"
         let info: [AnyHashable: Any] = [
             "aps": ["alert": "Grant Proxy?"] as [String: Any],
             "dpyc": json,
         ]
         let target = WatchPushPayload.target(in: info)
         XCTAssertEqual(target?.eventId, eventId)
-        XCTAssertEqual(target?.recipient, npub)
+        XCTAssertEqual(target?.recipient, pubkey)
     }
 
     func testPushWithoutDpycIsNotATarget() {
@@ -60,12 +60,21 @@ final class WatchNotificationTests: XCTestCase {
         XCTAssertNil(WatchPushPayload.target(in: conflict), "disagreeing id aliases fall back to a normal refresh")
     }
 
-    func testRecipientMatchesTheRegisteredPubkeyOrNpub() {
-        let other = WatchIdentityRef(npub: "npub1otherkey", publicKeyHex: "aa11")
+    func testRecipientIsTheRegisteredPubkeyNotAnNpub() {
+        let other = WatchIdentityRef(
+            npub: "npub1otherkey",
+            publicKeyHex: String(repeating: "ab", count: 32)
+        )
         let patron = WatchIdentityRef(npub: npub, publicKeyHex: pubkey)
         let identities = [other, patron]
         XCTAssertEqual(WatchRecipientMatch.npub(matching: pubkey.uppercased(), in: identities), npub)
-        XCTAssertEqual(WatchRecipientMatch.npub(matching: npub, in: identities), npub)
+        XCTAssertNil(
+            WatchRecipientMatch.npub(matching: npub, in: identities),
+            "the deployed push names the NIP-98 pubkey, not an npub"
+        )
+        XCTAssertNil(WatchPushPayload.target(in: [
+            "dpyc": ["eventId": eventId, "recipient": npub] as [String: Any],
+        ]))
         XCTAssertNil(WatchRecipientMatch.npub(matching: "deadbeef", in: identities))
     }
 

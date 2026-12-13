@@ -14,13 +14,14 @@ import Foundation
 /// { "aps": { "alert": { ... } }, "dpyc": { "eventId": "<event id>", "recipient": "<pubkey>" } }
 /// ```
 ///
-/// `recipient` may also be the npub the Watch already holds. A push with no
-/// `dpyc` object (the alert main still sends) is not a target: the Watch
-/// refreshes the way it always has.
+/// Both fields are 64 lowercase hex characters. `eventId` is the gift-wrap
+/// id `GET /pending` returns. `recipient` is the NIP-98 pubkey `POST /register`
+/// stored. A push with no `dpyc` object is not a target: the Watch refreshes
+/// the way it always has.
 public struct WatchPushTarget: Equatable, Sendable {
-    /// Canonical event id. Hex ids are lowercased so they match `GET /pending`.
+    /// Canonical event id. Lowercased so it matches `GET /pending`.
     public let eventId: String
-    /// Trimmed recipient, hex lowercased when it is hex. Otherwise the npub.
+    /// Lowercased NIP-98 pubkey, 64 hex characters.
     public let recipient: String
 
     public init(eventId: String, recipient: String) {
@@ -37,8 +38,8 @@ public enum WatchPushPayload {
     /// server, an empty id, and camel/snake copies of `eventId` that disagree.
     public static func target(in userInfo: [AnyHashable: Any]) -> WatchPushTarget? {
         guard let object = object(in: userInfo) else { return nil }
-        guard let eventId = canonicalEventId(string(aliased(object, camel: "eventId", snake: "event_id"))),
-              let recipient = canonicalRecipient(string(object["recipient"])) else {
+        guard let eventId = hex64(string(aliased(object, camel: "eventId", snake: "event_id"))),
+              let recipient = hex64(string(object["recipient"])) else {
             return nil
         }
         return WatchPushTarget(eventId: eventId, recipient: recipient)
@@ -61,19 +62,13 @@ public enum WatchPushPayload {
         return left == right
     }
 
-    private static func canonicalRecipient(_ raw: String?) -> String? {
-        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
-            return nil
-        }
-        if trimmed.lowercased().hasPrefix("npub1") {
-            return trimmed
-        }
-        if trimmed.allSatisfy({ $0.isHexDigit || $0.isWhitespace }) {
-            let hex = trimmed.filter { !$0.isWhitespace }
-            guard !hex.isEmpty, hex.count.isMultiple(of: 2) else { return nil }
-            return hex.lowercased()
-        }
-        return trimmed
+    /// 64 hex characters, lowercased. Anything else, including an npub, is not
+    /// a field on the deployed push.
+    private static func hex64(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        let hex = trimmed.filter { !$0.isWhitespace }
+        guard hex.count == 64, hex.allSatisfy(\.isHexDigit) else { return nil }
+        return hex.lowercased()
     }
 
     /// Camel wins when both are present and name the same id. Unequal copies
@@ -144,18 +139,14 @@ public struct WatchIdentityRef: Equatable, Sendable {
 
 public enum WatchRecipientMatch {
 
-    /// The npub whose hex pubkey or npub equals `recipient`. Nil when none do,
-    /// so the roster keeps its saved order and the refresh still runs.
+    /// The npub whose hex pubkey equals `recipient`. Nil when none do, so the
+    /// roster keeps its saved order and the refresh still runs. `recipient`
+    /// is the 64-character NIP-98 pubkey, not an npub.
     public static func npub(matching recipient: String?, in identities: [WatchIdentityRef]) -> String? {
         guard let recipient else { return nil }
-        let trimmed = recipient.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let lower = trimmed.lowercased()
-        if let byNpub = identities.first(where: { $0.npub.lowercased() == lower }) {
-            return byNpub.npub
-        }
-        let hex = lower.filter { !$0.isWhitespace }
-        return identities.first(where: { $0.publicKeyHex.lowercased() == hex })?.npub
+        let hex = recipient.filter { !$0.isWhitespace }.lowercased()
+        guard hex.count == 64, hex.allSatisfy(\.isHexDigit) else { return nil }
+        return identities.first { $0.publicKeyHex.lowercased() == hex }?.npub
     }
 }
 

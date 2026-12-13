@@ -88,8 +88,9 @@ final class WatchWireSerializationTests: XCTestCase {
         _ = await leader.value
         try? await publish.value
         let order = await probe.order
+        let depth = await probe.maxDepth
         XCTAssertEqual(order, ["enter pending", "leave pending", "enter publish", "leave publish"])
-        XCTAssertEqual(await probe.maxDepth, 1)
+        XCTAssertEqual(depth, 1)
     }
 
     func testRosterSpacesEachRequestAndFetchesThePushedIdentityFirst() async {

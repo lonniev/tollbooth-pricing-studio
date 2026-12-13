@@ -1,4 +1,5 @@
 import Foundation
+import PricingStudioCore
 import UserNotifications
 import WatchKit
 
@@ -65,10 +66,12 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let userInfo = response.notification.request.content.userInfo
+        // Parse here. `userInfo` is not Sendable, and this method is
+        // nonisolated, so the main-actor hop only carries the parsed target.
+        let target = WatchPushPayload.target(in: response.notification.request.content.userInfo)
         let completion = SendableCompletion(run: completionHandler)
         Task { @MainActor in
-            await WatchApprovalCenter.shared.openFromNotification(userInfo)
+            await WatchApprovalCenter.shared.openFromNotification(target: target)
             completion.run()
         }
     }

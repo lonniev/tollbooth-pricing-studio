@@ -147,7 +147,15 @@ final class WatchApprovalCenter: ObservableObject {
     /// The named recipient is fetched first. Registration runs after, and
     /// only for identities the ledger does not already consider fresh.
     func openFromNotification(_ userInfo: [AnyHashable: Any]) async {
-        notePush(userInfo)
+        await openFromNotification(target: WatchPushPayload.target(in: userInfo))
+    }
+
+    /// A tap, after `dpyc` has already been read off the non-Sendable payload.
+    /// Nil is an old server: refresh, and do not pretend a request was named.
+    func openFromNotification(target: WatchPushTarget?) async {
+        if let target {
+            remember(target)
+        }
         await refresh()
         await registerStoredToken()
     }
@@ -163,6 +171,10 @@ final class WatchApprovalCenter: ObservableObject {
     /// them has to carry the key. Old servers send no key, and this does nothing.
     private func notePush(_ userInfo: [AnyHashable: Any]) {
         guard let target = WatchPushPayload.target(in: userInfo) else { return }
+        remember(target)
+    }
+
+    private func remember(_ target: WatchPushTarget) {
         focusedRecipient = target.recipient
         let alreadyShown = items.contains { WatchPushPayload.sameEvent($0.eventId, target.eventId) }
         if focusedEventId != target.eventId {
