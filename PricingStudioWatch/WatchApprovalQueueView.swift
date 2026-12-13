@@ -265,15 +265,29 @@ struct WatchApprovalDetailView: View {
                 .controlSize(.small)
                 .tint(.red)
                 .disabled(!center.declineEnabled(for: item))
-                DisclosureGroup("Details", isExpanded: $showDetails) {
+                // DisclosureGroup is unavailable on watchOS. This starts collapsed.
+                Button {
+                    showDetails.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Details")
+                        Spacer(minLength: 4)
+                        Image(systemName: showDetails ? "chevron.up" : "chevron.down")
+                            .font(.caption2)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.footnote)
+                if showDetails {
                     VStack(alignment: .leading, spacing: 6) {
                         detailLine("Nonce", item.nonce)
                         detailLine("Provenance", item.trustHeadline)
                         detailLine("npub", item.signerNpub)
                         WatchApprovalQueueView.countdownLine(item.expiresAt)
                     }
+                    .font(.footnote)
                 }
-                .font(.footnote)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
