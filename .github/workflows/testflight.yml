@@ -139,6 +139,10 @@ jobs:
           echo "Marketing version: ${BASE} (build ${{ github.run_number }}) — stamped on PricingStudio and PricingStudioWatch"
 
       - name: Build and archive
+        env:
+          # Seven-or-more hex chars. The Watch run script stamps the first
+          # seven into GitCommit.txt so All Clear can show the commit.
+          GIT_COMMIT: ${{ github.sha }}
         run: |
           # Sign AT ARCHIVE TIME. Entitlements (aps-environment, iCloud
           # containers) are baked into the binary during signing — an
@@ -291,6 +295,34 @@ jobs:
           echo "::error::altool failed to deliver the build to App Store Connect after ${attempts} attempts."
           echo "::error::Most common cause of 'Failed to determine the Apple ID from Bundle ID': a pending agreement (App Store Connect → Business — visible to the Account Holder only) or a lapsed Apple Developer Program membership."
           exit 1
+
+      - name: Publish Watch build catalog
+        # The Watch reads this one file to notice a newer TestFlight build.
+        # It is attached only after altool has accepted the IPA, and only to
+        # the GitHub Release this workflow already creates. The Watch checks
+        # it at most every few hours. A failed upload above never reaches here,
+        # so the catalog does not advertise a build TestFlight refused.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MARKETING_VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os
+          dest = os.path.join(os.environ["RUNNER_TEMP"], "watch-build.json")
+          payload = {
+              "version": os.environ["MARKETING_VERSION"].strip(),
+              "build": int(os.environ["BUILD_NUMBER"].strip()),
+              "commit": os.environ["GITHUB_SHA"][:7].lower(),
+          }
+          with open(dest, "w", encoding="utf-8") as handle:
+              json.dump(payload, handle, separators=(",", ":"))
+              handle.write("\n")
+          print(json.dumps(payload))
+          PY
+          tag="v${MARKETING_VERSION}-build${{ github.run_number }}"
+          gh release upload "$tag" "$RUNNER_TEMP/watch-build.json" --clobber
 
       - name: Clean up secrets
         if: always()

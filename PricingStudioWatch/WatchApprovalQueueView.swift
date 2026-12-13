@@ -4,7 +4,6 @@ import SwiftUI
 /// Pending proxy grants only. One request is the decision. Two or more are a queue.
 struct WatchApprovalQueueView: View {
     @ObservedObject var center: WatchApprovalCenter
-    private static let foregroundPoll = "grant-proxy-foreground"
     /// Set when a row in the two-or-more queue is open. One pending request
     /// does not use this: that decision is the root.
     @State private var openedEventId: String?
@@ -52,10 +51,11 @@ struct WatchApprovalQueueView: View {
                 self.openedEventId = nil
             }
         }
-        // A constant id keeps this loop across body refreshes. The guard
-        // still collapses a restart: cancelling this task does not cancel
-        // the URLSession call, and the next loop shares it.
-        .task(id: Self.foregroundPoll) { await center.maintainWhileActive() }
+        // Restart bumps `foregroundLoop`, which cancels this task and starts
+        // another. Cancelling the task does not cancel the URLSession call;
+        // Restart does that through the traffic guard, and the next loop
+        // shares whatever is still in flight.
+        .task(id: center.foregroundLoop) { await center.maintainWhileActive() }
     }
 
     private var list: some View {
@@ -130,12 +130,30 @@ struct WatchApprovalQueueView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
+                if let update = center.updateNotice {
+                    Text(update)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.7)
+                }
                 if let footer = readinessFooter {
                     Text(footer)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
+                // One line. 41mm scales it; 45mm and 49mm fit it at caption2.
+                Text(center.buildLine)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .allowsTightening(true)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel("Build \(center.buildLine)")
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 4)
@@ -172,8 +190,11 @@ struct WatchApprovalQueueView: View {
     private func titled<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
             .safeAreaInset(edge: .top, spacing: 4) {
-                WatchGrantProxyTitle()
-                    .background(.background)
+                WatchGrantProxyTitle(
+                    onRestart: { Task { await center.restart() } },
+                    restartDisabled: center.isRestarting
+                )
+                .background(.background)
             }
     }
 
@@ -249,8 +270,7 @@ struct WatchApprovalDetailView: View {
                         .foregroundStyle(.secondary)
                 }
                 Button {
-                    let chosen = duration
-                    Task { await center.approve(item, duration: chosen) }
+                    center.beginApprove(item, duration: duration)
                 } label: {
                     Text(WatchAllowAccessFace.grantButtonTitle(
                         for: ProofApprovalService.durationLabel(for: duration)
@@ -296,8 +316,12 @@ struct WatchApprovalDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .safeAreaInset(edge: .top, spacing: 4) {
-            WatchGrantProxyTitle(onBack: onBack)
-                .background(.background)
+            WatchGrantProxyTitle(
+                onBack: onBack,
+                onRestart: { Task { await center.restart() } },
+                restartDisabled: center.isRestarting
+            )
+            .background(.background)
         }
     }
 
@@ -369,6 +393,8 @@ struct WatchApprovalDetailView: View {
 /// view so they do not sit under a system navigation bar.
 private struct WatchGrantProxyTitle: View {
     var onBack: (() -> Void)? = nil
+    var onRestart: (() -> Void)? = nil
+    var restartDisabled: Bool = false
 
     var body: some View {
         HStack(spacing: 4) {
@@ -382,8 +408,20 @@ private struct WatchGrantProxyTitle: View {
             }
             Text(WatchAllowAccessFace.screenTitle)
                 .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
+            if let onRestart {
+                Button(action: onRestart) {
+                    Text("Restart")
+                        .font(.caption2)
+                }
+                .buttonStyle(.plain)
+                .disabled(restartDisabled)
+                .layoutPriority(1)
+                .accessibilityLabel("Restart")
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 8)

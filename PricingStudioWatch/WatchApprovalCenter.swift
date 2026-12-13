@@ -2,6 +2,7 @@ import DPYCAuthKit
 import Foundation
 import os
 import PricingStudioCore
+import WatchKit
 
 private let watchApprovalLogger = Logger(
     subsystem: "com.tollbooth.dpyc.PricingStudio.watchkitapp",
@@ -63,6 +64,14 @@ final class WatchApprovalCenter: ObservableObject {
     @Published private(set) var identityCount = 0
     /// Event id whose Grant tap is waiting on `POST /publish`.
     @Published private(set) var submittingEventId: String?
+    /// True while Restart is clearing this process and asking the guard again.
+    @Published private(set) var isRestarting = false
+    /// Bumped so the foreground `.task` starts a fresh loop after Restart.
+    @Published private(set) var foregroundLoop = 0
+    /// `1.23.4 (482) · 08d2aaa` for All Clear. Read from the bundle once.
+    @Published private(set) var buildLine: String
+    /// Set when a newer TestFlight build has been published. Nil otherwise.
+    @Published private(set) var updateNotice: String?
 
     private var skippedInvalidCount = 0
     /// Last skip note already written to the log, so a refresh does not repeat it.
@@ -81,8 +90,25 @@ final class WatchApprovalCenter: ObservableObject {
     private var pollRetryTask: Task<Void, Never>?
     private var registerRetryTask: Task<Void, Never>?
     private var lastDeviceToken: Data?
+    private var approveTask: Task<Void, Never>?
+    /// So a cancelled Grant's `defer` cannot clear the submission that replaced it.
+    private var approveToken = UUID()
+    /// Set for the one refresh Restart asks for. A normal poll does not arm it,
+    /// so a wake inside the floor still does not schedule an extra `GET /pending`.
+    private var retryWhenSpacingAllows = false
+    /// Same idea for `POST /register`. There is no foreground register loop,
+    /// so a Restart that lands inside the success window has to ask again when
+    /// the guard says the window has closed.
+    private var retryRegisterWhenSpacingAllows = false
+    private var updateClock = WatchUpdateClock()
+    private var updateCheckInFlight = false
 
-    private init() {}
+    private init() {
+        let running = WatchBundleBuild.current()
+        buildLine = running.faceLine
+        updateClock = WatchUpdateStore.load()
+        updateNotice = updateClock.notice
+    }
 
     func register(deviceToken: Data) async {
         lastDeviceToken = deviceToken
@@ -107,18 +133,94 @@ final class WatchApprovalCenter: ObservableObject {
     func maintainWhileActive() async {
         foregroundGeneration += 1
         let generation = foregroundGeneration
+        // Poll first. The catalog check is a different host and must not
+        // delay Grant Proxy, and `shouldCheck` makes the later passes free.
         await refresh()
+        await considerUpdateCheck()
         let spacing = WatchTrafficPolicy.standard.foregroundInterval
         while !Task.isCancelled, generation == foregroundGeneration {
             try? await Task.sleep(for: .seconds(spacing))
             if Task.isCancelled || generation != foregroundGeneration { return }
             await refresh()
+            await considerUpdateCheck()
         }
+    }
+
+    /// What a force-quit gives the wrist, without leaving the process and
+    /// without bypassing `WatchTrafficGuard`.
+    ///
+    /// Clears the queue, the face, the confirmation, and remembered
+    /// approve/decline ids (`WatchSessionMemory.cleared`). Cancels in-flight
+    /// Watchifier calls and an in-flight Grant. Reloads keys on the next
+    /// `refresh` / `registerStoredToken`. Those asks go through the guard, so
+    /// a Restart inside the floor does not send. Does not call `exit`.
+    func restart() async {
+        guard !isRestarting else { return }
+        isRestarting = true
+        defer { isRestarting = false }
+
+        clearTransientMemory()
+        retryWhenSpacingAllows = true
+        retryRegisterWhenSpacingAllows = true
+        approveTask?.cancel()
+        approveTask = nil
+        approveToken = UUID()
+        // The old foreground loop must stop before the new one starts, or
+        // both would poll. The new loop starts only after cancel has landed,
+        // so its retry is not the one this function then cancels.
+        foregroundGeneration += 1
+        cancelPollRetry()
+        cancelRegisterRetry()
+        await traffic.cancelInFlight()
+        cancelPollRetry()
+        cancelRegisterRetry()
+        foregroundLoop += 1
+        WKApplication.shared().registerForRemoteNotifications()
+        await registerStoredToken()
+        // The catalog fetch can take its timeout. It must not keep Restart disabled.
+        isRestarting = false
+        await considerUpdateCheck()
+    }
+
+    /// The decision button owns this task so Restart can cancel the publish.
+    func beginApprove(_ item: WatchApprovalItem, duration: String) {
+        approveTask?.cancel()
+        let token = UUID()
+        approveToken = token
+        let task = Task { @MainActor in
+            _ = await self.approve(item, duration: duration, token: token)
+        }
+        approveTask = task
+    }
+
+    /// At most one catalog read per `WatchUpdateNotice.minimumInterval`.
+    /// Launch, the open-face loop, and Restart all come through here. A
+    /// failure leaves the notice unchanged and still consumes the interval.
+    func considerUpdateCheck(now: Date = Date()) async {
+        guard !updateCheckInFlight else { return }
+        guard WatchUpdateNotice.shouldCheck(lastAttempt: updateClock.lastAttempt, now: now) else { return }
+        updateCheckInFlight = true
+        defer { updateCheckInFlight = false }
+        updateClock.lastAttempt = now
+        WatchUpdateStore.save(updateClock)
+        let running = WatchBundleBuild.current().buildNumber
+        let payload = await WatchBuildCatalogClient.payload(
+            from: WatchBuildCatalog.latestBuildURL,
+            transport: URLSessionBuildCatalogTransport()
+        )
+        updateClock.notice = WatchUpdateNotice.apply(
+            previousNotice: updateClock.notice,
+            runningBuild: running,
+            payload: payload
+        )
+        WatchUpdateStore.save(updateClock)
+        assign(\.updateNotice, updateClock.notice)
     }
 
     func refresh() async {
         let roster = WatchKeyStore.loadRoster()
         guard !roster.identities.isEmpty else {
+            retryWhenSpacingAllows = false
             showEmpty(roster)
             return
         }
@@ -129,14 +231,21 @@ final class WatchApprovalCenter: ObservableObject {
         }
         // Joiners and calls inside the floor must not publish. Publishing
         // the same screen again is what made watchOS resign active and
-        // start the next poll.
-        guard case .performed(let report) = outcome else { return }
-        adopt(roster)
-        await applyPoll(report, roster: roster, epoch: epoch)
+        // start the next poll. A poll that started before Restart lost the
+        // epoch race and must not publish either.
+        switch outcome {
+        case .performed(let report):
+            guard epoch == decisionEpoch else { return }
+            armPollRetry(outcome)
+            adopt(roster)
+            await applyPoll(report, roster: roster, epoch: epoch)
+        case .suppressed(_), .shared(_):
+            armPollRetry(outcome)
+        }
     }
 
     @discardableResult
-    func approve(_ item: WatchApprovalItem, duration: String? = nil) async -> Bool {
+    func approve(_ item: WatchApprovalItem, duration: String? = nil, token: UUID) async -> Bool {
         guard !item.isExpired else {
             noteDecision("This proxy offer has expired.")
             return false
@@ -169,8 +278,12 @@ final class WatchApprovalCenter: ObservableObject {
             return false
         }
         clearOutcome()
+        let epoch = decisionEpoch
         submittingEventId = item.eventId
-        defer { submittingEventId = nil }
+        defer {
+            guard approveToken == token, submittingEventId == item.eventId else { return }
+            submittingEventId = nil
+        }
         do {
             let wrap = try WatchReplySigner.giftWrap(
                 replyContent: prepared.replyContent,
@@ -184,6 +297,10 @@ final class WatchApprovalCenter: ObservableObject {
                 relayURL: item.pinnedRelay,
                 resolveEventId: prepared.resolveEventId
             )
+            // Restart bumped the epoch and cancelled this task. Drop the
+            // result: the publish may already have reached Watchifier, and
+            // the next poll is what shows it again.
+            guard epoch == decisionEpoch, !Task.isCancelled else { return false }
             resolved.insert(item.eventId, now: Date())
             dismiss(item)
             let chosenCode = chosen.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -193,6 +310,7 @@ final class WatchApprovalCenter: ObservableObject {
             rememberRelay(item.pinnedRelay)
             return true
         } catch {
+            guard epoch == decisionEpoch else { return false }
             record(error)
             return false
         }
@@ -386,10 +504,14 @@ final class WatchApprovalCenter: ObservableObject {
     }
 
     private func registerStoredToken() async {
-        guard let deviceToken = lastDeviceToken else { return }
+        guard let deviceToken = lastDeviceToken else {
+            retryRegisterWhenSpacingAllows = false
+            return
+        }
         let hex = CourierBridgeWake.hexEncodeDeviceToken(deviceToken)
         let roster = WatchKeyStore.loadRoster()
         guard !roster.identities.isEmpty else {
+            retryRegisterWhenSpacingAllows = false
             showEmpty(roster)
             return
         }
@@ -407,12 +529,18 @@ final class WatchApprovalCenter: ObservableObject {
                 relays: relays
             )
         }
-        guard case .performed(let report) = outcome else { return }
-        if !report.registeredNpubs.isEmpty {
-            WatchifierPreferences.setRegisteredWatchToken(hex, at: Date())
+        switch outcome {
+        case .performed(let report):
+            if !report.registeredNpubs.isEmpty {
+                WatchifierPreferences.setRegisteredWatchToken(hex, at: Date())
+            }
+            guard epoch == decisionEpoch else { return }
+            armRegisterRetry(outcome)
+            adopt(roster)
+            await applyRegistration(report, epoch: epoch)
+        case .suppressed(_), .shared(_):
+            armRegisterRetry(outcome)
         }
-        adopt(roster)
-        await applyRegistration(report, epoch: epoch)
     }
 
     /// Merge a poll the guard actually ran. A key that succeeded keeps its
@@ -424,6 +552,15 @@ final class WatchApprovalCenter: ObservableObject {
         roster: WatchKeyStore.Roster,
         epoch: Int
     ) async {
+        let faults = report.failed.map(\.fault)
+        let follow = WatchPollPresentation.followUp(
+            successfulKeyCount: report.batches.count,
+            failed: faults,
+            cancelledCount: report.cancelledCount
+        )
+        // A poll that lost the epoch race belongs to the session Restart
+        // already cleared. It must not put rows back or schedule a retry.
+        guard epoch == decisionEpoch else { return }
         assign(\.pairingNeeded, false)
         if let next = WatchPollPresentation.replacementItems(
             successfulKeyCount: report.batches.count,
@@ -431,30 +568,22 @@ final class WatchApprovalCenter: ObservableObject {
         ) {
             assign(\.items, next)
         }
-        let faults = report.failed.map(\.fault)
-        let follow = WatchPollPresentation.followUp(
-            successfulKeyCount: report.batches.count,
-            failed: faults,
-            cancelledCount: report.cancelledCount
-        )
-        if epoch == decisionEpoch {
-            settleOutcome()
-            let cancelledOnly = report.failed.isEmpty && report.cancelledCount > 0 && report.batches.isEmpty
-            if cancelledOnly {
-                // Stay on the spinner when the wrist has not heard from the
-                // bridge yet. All Clear would be a lie, and the outage
-                // sentence would be one too: this poll was cancelled.
-                if items.isEmpty && faceNotice == nil {
-                    assign(\.hasLoadedIdentities, false)
-                }
-            } else {
-                recordDiagnostics(report.failed)
-                apply(WatchPollPresentation.faceUpdate(
-                    failed: faults,
-                    successfulKeyCount: report.batches.count,
-                    loadedItemCount: items.count
-                ))
+        settleOutcome()
+        let cancelledOnly = report.failed.isEmpty && report.cancelledCount > 0 && report.batches.isEmpty
+        if cancelledOnly {
+            // Stay on the spinner when the wrist has not heard from the
+            // bridge yet. All Clear would be a lie, and the outage
+            // sentence would be one too: this poll was cancelled.
+            if items.isEmpty && faceNotice == nil {
+                assign(\.hasLoadedIdentities, false)
             }
+        } else {
+            recordDiagnostics(report.failed)
+            apply(WatchPollPresentation.faceUpdate(
+                failed: faults,
+                successfulKeyCount: report.batches.count,
+                loadedItemCount: items.count
+            ))
         }
         await schedule(follow, poll: true)
     }
@@ -483,21 +612,20 @@ final class WatchApprovalCenter: ObservableObject {
         _ report: WatchApprovalRoster.RegistrationReport,
         epoch: Int
     ) async {
-        assign(\.pairingNeeded, false)
         let faults = report.failed.map(\.fault)
         let follow = WatchPollPresentation.followUp(
             successfulKeyCount: report.registeredNpubs.count,
             failed: faults,
             cancelledCount: report.cancelledCount
         )
-        if epoch == decisionEpoch {
-            let cancelledOnly = report.failed.isEmpty
-                && report.cancelledCount > 0
-                && report.registeredNpubs.isEmpty
-            if !cancelledOnly {
-                recordDiagnostics(report.failed)
-                apply(registrationFace(report))
-            }
+        guard epoch == decisionEpoch else { return }
+        assign(\.pairingNeeded, false)
+        let cancelledOnly = report.failed.isEmpty
+            && report.cancelledCount > 0
+            && report.registeredNpubs.isEmpty
+        if !cancelledOnly {
+            recordDiagnostics(report.failed)
+            apply(registrationFace(report))
         }
         await schedule(follow, poll: false)
     }
@@ -575,6 +703,57 @@ final class WatchApprovalCenter: ObservableObject {
     private func cancelRegisterRetry() {
         registerRetryTask?.cancel()
         registerRetryTask = nil
+    }
+
+    /// `WatchSessionMemory.cleared`, applied to this process. Keychain,
+    /// UserDefaults, and the traffic guard's clocks are not touched.
+    private func clearTransientMemory() {
+        let cleared = WatchSessionMemory(
+            itemCount: items.count,
+            faceNotice: faceNotice,
+            outcomeNote: outcomeNote,
+            submittingEventId: submittingEventId,
+            resolvedEventIds: [],
+            identityCount: identityCount,
+            hasLoadedIdentities: hasLoadedIdentities,
+            pairingNeeded: pairingNeeded,
+            skippedInvalidCount: skippedInvalidCount,
+            decisionEpoch: decisionEpoch
+        ).cleared()
+        decisionEpoch = cleared.decisionEpoch
+        outcomeHold = nil
+        resolved = WatchResolvedEvents()
+        loggedSkipNote = nil
+        skippedInvalidCount = cleared.skippedInvalidCount
+        submittingEventId = cleared.submittingEventId
+        assign(\.items, [] as [WatchApprovalItem])
+        assign(\.outcomeNote, cleared.outcomeNote)
+        assign(\.faceNotice, cleared.faceNotice)
+        assign(\.identityCount, cleared.identityCount)
+        assign(\.pairingNeeded, cleared.pairingNeeded)
+        assign(\.hasLoadedIdentities, cleared.hasLoadedIdentities)
+    }
+
+    private func armPollRetry(_ outcome: WatchCadenceOutcome<WatchApprovalRoster.PollReport>) {
+        guard retryWhenSpacingAllows else { return }
+        retryWhenSpacingAllows = false
+        guard case .retryAfter(let delay) = WatchRestartScheduling.followUp(
+            outcome,
+            ifSharedWait: WatchTrafficPolicy.standard.minimumPendingSpacing
+        ) else { return }
+        schedulePollRetry(after: delay)
+    }
+
+    private func armRegisterRetry(
+        _ outcome: WatchCadenceOutcome<WatchApprovalRoster.RegistrationReport>
+    ) {
+        guard retryRegisterWhenSpacingAllows else { return }
+        retryRegisterWhenSpacingAllows = false
+        guard case .retryAfter(let delay) = WatchRestartScheduling.followUp(
+            outcome,
+            ifSharedWait: WatchTrafficPolicy.standard.minimumRegisterSpacing
+        ) else { return }
+        scheduleRegisterRetry(after: delay)
     }
 
     private func showEmpty(_ roster: WatchKeyStore.Roster) {

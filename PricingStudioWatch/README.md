@@ -34,6 +34,20 @@ Settings. The Watch reads the same preference.
 `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`, the same variables the
 iOS app uses. `testflight.yml` passes one pair of values into the archive,
 which applies to both targets, and then checks the built plists match.
+The archive also stamps the short git commit into `GitCommit.txt`. All
+Clear shows the version, the build, and that commit on one line.
+
+Restart, on the trailing side of the Grant Proxy title, clears the queue,
+the face, and remembered decisions, cancels in-flight Watchifier calls, and
+asks again through `WatchTrafficGuard`. It does not call `exit`, and it does
+not send inside the guard's floor. A publish that has already left the wrist
+can still land; the next poll is what shows it.
+
+After App Store Connect accepts a build, the same workflow attaches
+`watch-build.json` to that build's GitHub Release. The Watch reads
+`releases/latest/download/watch-build.json` at most every four hours, on
+launch and on Restart, and says nothing when the check fails. A newer build
+number is the line "Update available, build N. Open TestFlight on your iPhone."
 
 ## Signing
 

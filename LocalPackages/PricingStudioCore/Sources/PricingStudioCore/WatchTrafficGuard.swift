@@ -76,9 +76,10 @@ extension WatchCadenceOutcome: Equatable where Value: Equatable {}
 ///
 /// Callers share one in-flight task. The task is detached, so cancelling the
 /// caller's SwiftUI task does not cancel the request Watchifier is already
-/// answering. A finished call will not start another until the doctrine gap
-/// has elapsed. Registration of the same device token after a success waits
-/// the longer register gap.
+/// answering. `cancelInFlight` is the explicit stop Restart uses; it does not
+/// clear the spacing clocks or the backoff streaks. A finished call will not
+/// start another until the doctrine gap has elapsed. Registration of the same
+/// device token after a success waits the longer register gap.
 public actor WatchTrafficGuard {
     /// A sleep that returns a hair early must not be treated as a burst,
     /// and it must not be treated as a reason to spin.
@@ -187,6 +188,18 @@ public actor WatchTrafficGuard {
 
     public func resetRegisterBackoff() {
         registerTransientStreak = 0
+    }
+
+    /// Cancel `GET /pending` and `POST /register` work that has not finished.
+    ///
+    /// Spacing clocks and backoff streaks stay. The in-flight call ends as
+    /// cancelled when it observes the cancellation, then the clock records
+    /// that finish the same way it records any other finish. The next ask
+    /// inside the floor is suppressed. Restart uses this so a stuck call can
+    /// end without opening a hole in the guard.
+    public func cancelInFlight() {
+        pendingFlight?.cancel()
+        registerFlight?.cancel()
     }
 
     func enteredPendingCount() -> Int { pendingArrivals }
