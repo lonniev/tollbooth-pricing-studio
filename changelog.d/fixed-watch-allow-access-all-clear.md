@@ -1,0 +1,1 @@
+- The Watch Allow Access screen shows All Clear when nothing is waiting, and a plain sentence when a check fails. The raw Watchifier error stays in diagnostics.
