@@ -52,6 +52,65 @@ public enum ProofApprovalService {
     /// The field an approval reply uses to say how long the proof is kept.
     public static let durationKey = "cache_duration"
 
+    /// Shown when a form's duration field has no title of its own.
+    public static let durationFallbackTitle = "Remember for"
+
+    /// Durations the form offers for `cache_duration`.
+    ///
+    /// Allowed values win when the form names an enum; otherwise the examples.
+    /// The field's default is included when it is not already in that list.
+    /// When the form offers nothing, the only choice is `defaultDuration`.
+    /// Callers (the Watch picker included) use this instead of a second list.
+    public static func durationOptions(for challenge: ProofChallenge) -> [String] {
+        guard let property = challenge.payload.form.property(durationKey) else {
+            return [defaultDuration]
+        }
+        var options = property.allowed.isEmpty ? property.examples : property.allowed
+        if let fallback = property.defaultValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !fallback.isEmpty,
+           !options.contains(fallback) {
+            options.insert(fallback, at: 0)
+        }
+        if options.isEmpty { return [defaultDuration] }
+        return options
+    }
+
+    /// The form's label for the duration field, or `durationFallbackTitle`.
+    public static func durationTitle(for challenge: ProofChallenge) -> String {
+        let title = challenge.payload.form.property(durationKey)?.title
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return title.isEmpty ? durationFallbackTitle : title
+    }
+
+    /// Which duration a picker should open on. `preferred` wins when the form
+    /// offers it; otherwise the default; otherwise the first offered value.
+    public static func initialDuration(preferred: String, options: [String]) -> String {
+        if options.contains(preferred) { return preferred }
+        if options.contains(defaultDuration) { return defaultDuration }
+        return options.first ?? defaultDuration
+    }
+
+    /// The approval reply with `cache_duration` set to `duration`.
+    ///
+    /// `buildApprovalReply` is how a reply is first built. The Watch picker
+    /// changes the duration after that, and this rewrites the same JSON so
+    /// the signed gift wrap carries the wrist's choice.
+    public static func applying(duration: String, to replyContent: String) -> String {
+        let chosen = duration.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !chosen.isEmpty,
+              let data = replyContent.data(using: .utf8),
+              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return replyContent
+        }
+        object[durationKey] = chosen
+        guard JSONSerialization.isValidJSONObject(object),
+              let encoded = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let text = String(data: encoded, encoding: .utf8) else {
+            return replyContent
+        }
+        return text
+    }
+
     /// Decide whether a DM is a one-tap-approvable request.
     ///
     /// It must be a courier request whose form says it is an approval, with

@@ -57,17 +57,27 @@ final class WatchifierClientTests: XCTestCase {
         let signed = Data(#"{"id":"evt1","kind":1059,"content":"cipher"}"#.utf8)
         let receipt = Data(#"{"ok":true,"event_id":"evt1","relay":"wss://relay.example"}"#.utf8)
         let transport = MockWatchifierTransport(status: 200, body: receipt)
+        let pendingEventId = "pending-wrap-evt1"
         let result = try await makeClient(transport).publish(
             signedEventJSON: signed,
             relayURL: URL(string: "wss://relay.example")!,
-            resolveEventId: true
+            resolveEventId: pendingEventId
         )
         let request = try XCTUnwrap(transport.requests.first)
         expectAuthorized(request, method: "POST", path: "/publish")
         let body = try jsonObject(request)
         XCTAssertEqual(body["relay"] as? String, "wss://relay.example")
-        let resolveFlag = body["resolve_event_id"]
-        XCTAssertEqual((resolveFlag as? Bool) ?? (resolveFlag as? NSNumber)?.boolValue, true)
+        let resolveId = try XCTUnwrap(body["resolve_event_id"])
+        XCTAssertTrue(resolveId is String, "resolve_event_id must be the pending event id string, got \(type(of: resolveId))")
+        XCTAssertFalse(resolveId is Bool)
+        XCTAssertEqual(resolveId as? String, pendingEventId)
+        let raw = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+        XCTAssertNotNil(raw.range(
+            of: #""resolve_event_id"\s*:\s*""# + pendingEventId + #"""#,
+            options: .regularExpression
+        ))
+        XCTAssertNil(raw.range(of: #""resolve_event_id"\s*:\s*true\b"#, options: .regularExpression))
+        XCTAssertNil(raw.range(of: #""resolve_event_id"\s*:\s*false\b"#, options: .regularExpression))
         let event = try XCTUnwrap(body["event"] as? [String: Any])
         XCTAssertEqual(event["id"] as? String, "evt1")
         XCTAssertTrue(result.ok)
@@ -118,11 +128,29 @@ final class WatchifierClientTests: XCTestCase {
             _ = try await makeClient(transport).publish(
                 signedEventJSON: Data("[]".utf8),
                 relayURL: URL(string: "wss://relay.example")!,
-                resolveEventId: false
+                resolveEventId: "pending-wrap-evt1"
             )
             XCTFail("expected rejection")
         } catch let error as WatchifierClientError {
             XCTAssertEqual(error, .invalidSignedEvent)
+        }
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+
+    func testPublishWithoutAPendingEventIdDoesNotSend() async throws {
+        let transport = MockWatchifierTransport(status: 200, body: Data())
+        let signed = Data(#"{"id":"evt1","kind":1059}"#.utf8)
+        for missing in ["", "   "] {
+            do {
+                _ = try await makeClient(transport).publish(
+                    signedEventJSON: signed,
+                    relayURL: URL(string: "wss://relay.example")!,
+                    resolveEventId: missing
+                )
+                XCTFail("expected rejection for \(missing.debugDescription)")
+            } catch let error as WatchifierClientError {
+                XCTAssertEqual(error, .missingResolveEventId)
+            }
         }
         XCTAssertTrue(transport.requests.isEmpty)
     }

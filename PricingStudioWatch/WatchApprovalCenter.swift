@@ -10,10 +10,15 @@ struct WatchApprovalItem: Identifiable, Equatable {
     let operatorName: String
     let reason: String
     let duration: String
+    let durationOptions: [String]
+    let durationTitle: String
     let nonce: String
     let expiresAt: Date
     let trustHeadline: String
     let signerNpub: String
+    /// Identity whose `GET /pending` returned this wrap. The same key decrypts
+    /// it, signs the reply DM, and signs `POST /publish`.
+    let ownerNpub: String
     let replyToHex: String
     let pinnedRelay: URL
     let replyContent: String
@@ -37,6 +42,10 @@ struct WatchApprovalItem: Identifiable, Equatable {
 
 /// Decrypts kind-1059 wraps on the Watch, shows Allow Access, and publishes
 /// the signed NIP-59 reply through tollbooth-watchifier.
+///
+/// Every Keychain identity is registered and polled. A request for a Patron
+/// key that is not the first identity still reaches the wrist, and the approve
+/// tap signs with that same key.
 @MainActor
 final class WatchApprovalCenter: ObservableObject {
     static let shared = WatchApprovalCenter()
@@ -48,28 +57,52 @@ final class WatchApprovalCenter: ObservableObject {
     @Published private(set) var items: [WatchApprovalItem] = []
     @Published private(set) var pairingNeeded = false
     @Published private(set) var status = "Waiting for Allow Access."
+    /// "Approved.", "Rejected.", or the last failure, until the next refresh.
+    @Published private(set) var outcomeNote: String?
+    /// Event id whose Approve tap is waiting on `POST /publish`.
+    @Published private(set) var submittingEventId: String?
+
+    private var resolved = WatchResolvedEvents()
+    /// Local notifications already posted. A refresh must not post these again.
+    private var notified = WatchNotifiedEvents()
+    /// Bumped when the wrist approves, declines, or a submit fails, so a
+    /// `GET /pending` that was already in flight cannot overwrite that note.
+    private var decisionEpoch = 0
 
     private init() {}
 
     func register(deviceToken: Data) async {
         let hex = CourierBridgeWake.hexEncodeDeviceToken(deviceToken)
-        guard let identity = WatchKeyStore.loadIdentities().first else {
+        let identities = WatchKeyStore.loadIdentities()
+        guard !identities.isEmpty else {
             showPairing()
             return
         }
         pairingNeeded = false
-        do {
-            try await client(for: identity).register(
-                deviceToken: hex,
-                environment: apsEnvironment,
-                bundleId: bundleId,
-                relays: cachedRelays()
-            )
-            WatchifierPreferences.setRegisteredWatchToken(hex, at: Date())
+        let bridges = bridges(for: identities)
+        let report = await WatchApprovalRoster.registerAll(
+            bridges,
+            deviceToken: hex,
+            environment: apsEnvironment,
+            bundleId: bundleId,
+            relays: cachedRelays()
+        )
+        guard !report.registeredNpubs.isEmpty else {
+            let message = report.failed.first?.message ?? Self.pairingMessage
+            WatchifierPreferences.setLastError(message)
+            status = message
+            outcomeNote = message
+            return
+        }
+        WatchifierPreferences.setRegisteredWatchToken(hex, at: Date())
+        if report.failed.isEmpty {
             WatchifierPreferences.setLastError(nil)
             status = "Registered with Watchifier."
-        } catch {
-            record(error)
+        } else {
+            let total = report.registeredNpubs.count + report.failed.count
+            let message = "Registered \(report.registeredNpubs.count) of \(total) identities. \(report.failed[0].message)"
+            WatchifierPreferences.setLastError(message)
+            status = message
         }
     }
 
@@ -87,35 +120,76 @@ final class WatchApprovalCenter: ObservableObject {
 
     func refresh() async {
         let identities = WatchKeyStore.loadIdentities()
-        guard let identity = identities.first else {
+        guard !identities.isEmpty else {
             showPairing()
             return
         }
         pairingNeeded = false
-        do {
-            let wraps = try await client(for: identity).fetchPending()
-            let next = classify(wraps, identities: identities)
-            items = next
-            postLocalNotifications(for: next)
-            status = next.isEmpty ? "No Allow Access waiting." : "\(next.count) Allow Access"
+        let epoch = decisionEpoch
+        let report = await WatchApprovalRoster.poll(bridges(for: identities))
+        guard !report.batches.isEmpty else {
+            // A decision landed while this refresh was in flight. Keep its note.
+            guard epoch == decisionEpoch else { return }
+            if let message = report.failed.first?.message {
+                WatchifierPreferences.setLastError(message)
+                status = message
+                outcomeNote = message
+            }
+            return
+        }
+        let now = Date()
+        resolved.prune(now: now)
+        notified.prune(now: now)
+        // Merge after the fetches return so an approve that finished while
+        // they were in flight is already in `resolved` and cannot come back.
+        let owned = WatchApprovalRoster.merge(report.batches, hiding: resolved, now: now)
+        let next = classify(owned, identities: identities)
+            .filter { !resolved.contains($0.eventId, now: now) }
+        items = next
+        postLocalNotifications(for: next, now: now)
+        guard epoch == decisionEpoch else { return }
+        outcomeNote = nil
+        status = next.isEmpty ? "No Allow Access waiting." : "\(next.count) Allow Access"
+        if let message = report.failed.first?.message {
+            WatchifierPreferences.setLastError(message)
+        } else {
             WatchifierPreferences.setLastError(nil)
-        } catch {
-            record(error)
         }
     }
 
-    func approve(_ item: WatchApprovalItem) async {
+    @discardableResult
+    func approve(_ item: WatchApprovalItem, duration: String? = nil) async -> Bool {
         guard !item.isExpired else {
-            status = "This Allow Access offer has expired."
-            return
+            noteDecision("This Allow Access offer has expired.")
+            return false
         }
-        guard let identity = WatchKeyStore.identity(npub: item.signerNpub) else {
+        let chosen = duration ?? item.duration
+        let now = Date()
+        let prepared: WatchApprovalRoster.PreparedApproval
+        do {
+            prepared = try WatchApprovalRoster.prepare(
+                eventId: item.eventId,
+                ownerNpub: item.ownerNpub,
+                replyContent: item.replyContent,
+                duration: chosen,
+                resolved: resolved,
+                submittingEventId: submittingEventId,
+                now: now
+            )
+        } catch {
+            noteDecision("Already decided.")
+            return false
+        }
+        guard let identity = WatchKeyStore.identity(npub: prepared.ownerNpub) else {
             showPairing()
-            return
+            return false
         }
+        outcomeNote = nil
+        submittingEventId = item.eventId
+        defer { submittingEventId = nil }
         do {
             let wrap = try WatchReplySigner.giftWrap(
-                replyContent: item.replyContent,
+                replyContent: prepared.replyContent,
                 replyTags: item.replyTags,
                 replyToHex: item.replyToHex,
                 identity: identity
@@ -124,20 +198,51 @@ final class WatchApprovalCenter: ObservableObject {
             _ = try await client(for: identity).publish(
                 signedEventJSON: signed,
                 relayURL: item.pinnedRelay,
-                resolveEventId: true
+                resolveEventId: prepared.resolveEventId
             )
-            rememberRelay(item.pinnedRelay)
+            resolved.insert(item.eventId, now: Date())
             dismiss(item)
-            status = "Approved."
+            noteDecision("Approved.")
+            WatchifierPreferences.setLastError(nil)
+            rememberRelay(item.pinnedRelay)
+            return true
         } catch {
             record(error)
+            return false
         }
     }
 
     /// Reject completes without a reply. The operator's drain finds nothing.
+    /// The id is remembered so the next refresh cannot put the row back.
     func reject(_ item: WatchApprovalItem) {
+        guard WatchApprovalRoster.declineEnabled(
+            submittingEventId: submittingEventId,
+            eventId: item.eventId,
+            resolved: resolved,
+            now: Date()
+        ) else { return }
+        resolved.insert(item.eventId, now: Date())
         dismiss(item)
-        status = "Rejected."
+        noteDecision("Rejected.")
+    }
+
+    func approveEnabled(for item: WatchApprovalItem, now: Date = Date()) -> Bool {
+        WatchApprovalRoster.approveEnabled(
+            isExpired: item.isExpired,
+            submittingEventId: submittingEventId,
+            eventId: item.eventId,
+            resolved: resolved,
+            now: now
+        )
+    }
+
+    func declineEnabled(for item: WatchApprovalItem, now: Date = Date()) -> Bool {
+        WatchApprovalRoster.declineEnabled(
+            submittingEventId: submittingEventId,
+            eventId: item.eventId,
+            resolved: resolved,
+            now: now
+        )
     }
 
     func handleNotification(action: String, request: ProofApprovalService.ApprovalRequest) async {
@@ -159,13 +264,19 @@ final class WatchApprovalCenter: ObservableObject {
 
     // MARK: - Classification
 
+    /// Decrypt each wrap with the identity that fetched it, and only that one.
     private func classify(
-        _ wraps: [WatchifierWrappedEvent],
+        _ owned: [WatchApprovalRoster.OwnedWrap],
         identities: [WatchKeyStore.Identity]
     ) -> [WatchApprovalItem] {
         var found: [WatchApprovalItem] = []
         var seenNonces: Set<String> = []
-        for wrap in wraps where wrap.kind == NostrEventKind.giftWrap.rawValue {
+        var seenEvents: Set<String> = []
+        for entry in owned {
+            guard seenEvents.insert(entry.event.id).inserted else { continue }
+            guard entry.event.kind == NostrEventKind.giftWrap.rawValue else { continue }
+            guard let identity = identities.first(where: { $0.npub == entry.ownerNpub }) else { continue }
+            let wrap = entry.event
             let event = NostrEvent(
                 id: wrap.id,
                 pubkey: wrap.pubkey,
@@ -175,23 +286,20 @@ final class WatchApprovalCenter: ObservableObject {
                 content: wrap.content,
                 sig: wrap.sig
             )
-            for identity in identities {
-                guard let unwrapped = try? GiftWrap.unwrap(event, recipientPrivateKeyHex: privateKey(identity)),
-                      let challenge = ProofApprovalService.classify(
-                        tags: unwrapped.rumor.tags,
-                        requestId: unwrapped.rumor.id
-                      ) else { continue }
-                guard seenNonces.insert(challenge.nonce).inserted else { break }
-                let item = makeItem(
-                    wrap: wrap,
-                    challenge: challenge,
-                    sealPubkey: unwrapped.sealPubkey,
-                    identity: identity
-                )
-                rememberRelay(item.pinnedRelay)
-                found.append(item)
-                break
-            }
+            guard let unwrapped = try? GiftWrap.unwrap(event, recipientPrivateKeyHex: privateKey(identity)),
+                  let challenge = ProofApprovalService.classify(
+                    tags: unwrapped.rumor.tags,
+                    requestId: unwrapped.rumor.id
+                  ) else { continue }
+            guard seenNonces.insert(challenge.nonce).inserted else { continue }
+            let item = makeItem(
+                wrap: wrap,
+                challenge: challenge,
+                sealPubkey: unwrapped.sealPubkey,
+                identity: identity
+            )
+            rememberRelay(item.pinnedRelay)
+            found.append(item)
         }
         return found.sorted { $0.expiresAt < $1.expiresAt }
     }
@@ -223,7 +331,11 @@ final class WatchApprovalCenter: ObservableObject {
                 ))
             }
         )
-        let duration = ProofApprovalService.defaultDuration
+        let durationOptions = ProofApprovalService.durationOptions(for: challenge)
+        let duration = ProofApprovalService.initialDuration(
+            preferred: ProofApprovalService.defaultDuration,
+            options: durationOptions
+        )
         let reply = ProofApprovalService.buildApprovalReply(challenge, duration: duration)
         return WatchApprovalItem(
             id: challenge.nonce,
@@ -231,10 +343,13 @@ final class WatchApprovalCenter: ObservableObject {
             operatorName: trust.resolvedIdentity ?? trust.headline,
             reason: trust.reason ?? trust.detail,
             duration: duration,
+            durationOptions: durationOptions,
+            durationTitle: ProofApprovalService.durationTitle(for: challenge),
             nonce: challenge.nonce,
             expiresAt: expiry(createdAt: wrap.created_at),
             trustHeadline: trust.headline,
             signerNpub: identity.npub,
+            ownerNpub: identity.npub,
             replyToHex: sealPubkey,
             pinnedRelay: challenge.pinnedRelay,
             replyContent: reply,
@@ -246,16 +361,20 @@ final class WatchApprovalCenter: ObservableObject {
 
     private func item(from request: ProofApprovalService.ApprovalRequest) -> WatchApprovalItem {
         let nonce = nonce(in: request.replyContent) ?? request.eventId
+        let duration = ProofApprovalService.defaultDuration
         return WatchApprovalItem(
             id: nonce,
             notificationID: "proof-\(nonce)",
             operatorName: "Allow Access",
             reason: "",
-            duration: ProofApprovalService.defaultDuration,
+            duration: duration,
+            durationOptions: [duration],
+            durationTitle: ProofApprovalService.durationFallbackTitle,
             nonce: nonce,
             expiresAt: Date().addingTimeInterval(Self.offerSeconds),
             trustHeadline: "",
             signerNpub: request.signerNpub,
+            ownerNpub: request.signerNpub,
             replyToHex: request.replyToHex,
             pinnedRelay: request.pinnedRelay,
             replyContent: request.replyContent,
@@ -285,9 +404,20 @@ final class WatchApprovalCenter: ObservableObject {
 
     // MARK: - Notifications
 
-    private func postLocalNotifications(for items: [WatchApprovalItem]) {
+    /// Posts a local notification once per `eventId`. Later refreshes of a
+    /// still-pending wrap skip it, so the default sound does not fire again.
+    private func postLocalNotifications(for items: [WatchApprovalItem], now: Date) {
+        let fresh = WatchApprovalRoster.eventIdsToNotify(
+            items.map(\.eventId),
+            alreadyNotified: notified,
+            now: now
+        )
+        guard !fresh.isEmpty else { return }
+        let pending = Dictionary(uniqueKeysWithValues: items.map { ($0.eventId, $0) })
         let center = UNUserNotificationCenter.current()
-        for item in items {
+        for eventId in fresh {
+            guard let item = pending[eventId] else { continue }
+            notified.insert(eventId, now: now)
             let content = UNMutableNotificationContent()
             content.title = "Allow Access"
             content.subtitle = item.operatorName
@@ -305,13 +435,20 @@ final class WatchApprovalCenter: ObservableObject {
         }
     }
 
+    /// Approve and reject both come through here. Drop the row and the local
+    /// notification, delivered or still queued, so the haptic does not linger.
     private func dismiss(_ item: WatchApprovalItem) {
-        items.removeAll { $0.id == item.id }
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [item.notificationID])
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [item.notificationID])
+        items.removeAll { $0.eventId == item.eventId || $0.id == item.id }
+        let center = UNUserNotificationCenter.current()
+        center.removeDeliveredNotifications(withIdentifiers: [item.notificationID])
+        center.removePendingNotificationRequests(withIdentifiers: [item.notificationID])
     }
 
     // MARK: - Client
+
+    private func bridges(for identities: [WatchKeyStore.Identity]) -> [WatchifierIdentityBridge] {
+        identities.map { WatchifierIdentityBridge(npub: $0.npub, client: client(for: $0)) }
+    }
 
     private func client(for identity: WatchKeyStore.Identity) -> WatchifierClient {
         let prefs = WatchifierPreferences.load()
@@ -355,12 +492,19 @@ final class WatchApprovalCenter: ObservableObject {
         pairingNeeded = true
         items = []
         status = Self.pairingMessage
+        outcomeNote = nil
         WatchifierPreferences.setLastError(Self.pairingMessage)
+    }
+
+    private func noteDecision(_ text: String) {
+        decisionEpoch += 1
+        status = text
+        outcomeNote = text
     }
 
     private func record(_ error: Error) {
         let message = error.localizedDescription
         WatchifierPreferences.setLastError(message)
-        status = message
+        noteDecision(message)
     }
 }

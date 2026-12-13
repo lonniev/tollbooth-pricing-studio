@@ -1,3 +1,4 @@
+import PricingStudioCore
 import SwiftUI
 
 /// Pending Allow Access only. No DM thread, no traffic list.
@@ -12,18 +13,28 @@ struct WatchApprovalQueueView: View {
                 } else if center.items.isEmpty {
                     empty
                 } else {
-                    List(center.items) { item in
-                        NavigationLink {
-                            WatchApprovalDetailView(item: item, center: center)
-                        } label: {
-                            row(item)
-                        }
-                    }
+                    list
                 }
             }
             .navigationTitle("Allow Access")
         }
         .task { await center.refresh() }
+    }
+
+    private var list: some View {
+        List {
+            if let note = center.outcomeNote {
+                Text(note)
+                    .font(isDecision ? .headline : .footnote)
+            }
+            ForEach(center.items) { item in
+                NavigationLink {
+                    WatchApprovalDetailView(item: item, center: center)
+                } label: {
+                    row(item)
+                }
+            }
+        }
     }
 
     private var pairing: some View {
@@ -40,10 +51,14 @@ struct WatchApprovalQueueView: View {
 
     private var empty: some View {
         VStack(spacing: 8) {
-            Text(center.status)
-                .font(.footnote)
+            Text(center.outcomeNote ?? center.status)
+                .font(isDecision ? .headline : .footnote)
                 .multilineTextAlignment(.center)
         }
+    }
+
+    private var isDecision: Bool {
+        center.outcomeNote == "Approved." || center.outcomeNote == "Rejected."
     }
 
     private func row(_ item: WatchApprovalItem) -> some View {
@@ -79,31 +94,64 @@ struct WatchApprovalDetailView: View {
     let item: WatchApprovalItem
     @ObservedObject var center: WatchApprovalCenter
     @Environment(\.dismiss) private var dismiss
+    @State private var duration: String
+
+    init(item: WatchApprovalItem, center: WatchApprovalCenter) {
+        self.item = item
+        self.center = center
+        _duration = State(initialValue: ProofApprovalService.initialDuration(
+            preferred: item.duration,
+            options: item.durationOptions
+        ))
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 labeled("Operator", item.operatorName)
                 labeled("Reason", item.reason)
-                labeled("Duration", item.duration)
+                durationPicker
                 labeled("Nonce", item.nonce)
                 labeled("Provenance", item.trustHeadline)
                 WatchApprovalQueueView.countdownLine(item.expiresAt)
+                if center.submittingEventId == item.eventId {
+                    ProgressView("Approving…")
+                        .frame(maxWidth: .infinity)
+                }
+                if let note = center.outcomeNote, center.submittingEventId == nil {
+                    Text(note)
+                        .font(.caption2)
+                }
                 Button("Approve") {
+                    let chosen = duration
                     Task {
-                        await center.approve(item)
-                        dismiss()
+                        if await center.approve(item, duration: chosen) {
+                            dismiss()
+                        }
                     }
                 }
-                .disabled(item.isExpired)
+                .disabled(!center.approveEnabled(for: item))
                 Button("Reject", role: .destructive) {
                     center.reject(item)
                     dismiss()
                 }
+                .disabled(!center.declineEnabled(for: item))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle("Allow Access")
+    }
+
+    /// Compact watchOS picker. The choices are the form's own duration
+    /// examples (`ProofApprovalService.durationOptions`), defaulting to 2h.
+    private var durationPicker: some View {
+        Picker(item.durationTitle, selection: $duration) {
+            ForEach(item.durationOptions, id: \.self) { option in
+                Text(option).tag(option)
+            }
+        }
+        .pickerStyle(.navigationLink)
+        .disabled(!center.approveEnabled(for: item))
     }
 
     private func labeled(_ title: String, _ value: String) -> some View {
