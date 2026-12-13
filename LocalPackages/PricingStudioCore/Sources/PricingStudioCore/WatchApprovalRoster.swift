@@ -67,7 +67,14 @@ public struct WatchifierIdentityBridge: WatchIdentityBridge, Sendable {
 /// Event ids remembered until `lifetime` passes. In memory only.
 struct ExpiringEventIds: Equatable, Sendable {
     var lifetime: TimeInterval
-    private var expiry: [String: Date] = [:]
+    private var expiry: [String: Date]
+
+    /// Explicit because `expiry` is private, which makes the synthesized
+    /// memberwise initializer private and unusable from the public wrappers.
+    internal init(lifetime: TimeInterval) {
+        self.lifetime = lifetime
+        self.expiry = [:]
+    }
 
     mutating func insert(_ eventId: String, now: Date) {
         let id = eventId.trimmingCharacters(in: .whitespacesAndNewlines)
