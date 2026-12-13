@@ -53,8 +53,19 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
         _ userInfo: [AnyHashable: Any],
         fetchCompletionHandler completionHandler: @escaping (WKBackgroundFetchResult) -> Void
     ) {
+        // Persist before the hop. A suspension after this returns still has
+        // the push, and the in-flight roster pass cannot forget it.
+        let target = WatchPushPayload.target(in: userInfo)
+        if let target {
+            WatchPendingFocusStore.receive(
+                eventId: target.eventId,
+                recipient: target.recipient,
+                at: Date(),
+                keysLoaded: false
+            )
+        }
         Task { @MainActor in
-            await WatchApprovalCenter.shared.openFromNotification(userInfo)
+            await WatchApprovalCenter.shared.openFromNotification(target: target)
             completionHandler(.newData)
         }
     }
@@ -69,6 +80,14 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
         // Parse here. `userInfo` is not Sendable, and this method is
         // nonisolated, so the main-actor hop only carries the parsed target.
         let target = WatchPushPayload.target(in: response.notification.request.content.userInfo)
+        if let target {
+            WatchPendingFocusStore.receive(
+                eventId: target.eventId,
+                recipient: target.recipient,
+                at: Date(),
+                keysLoaded: false
+            )
+        }
         let completion = SendableCompletion(run: completionHandler)
         Task { @MainActor in
             await WatchApprovalCenter.shared.openFromNotification(target: target)

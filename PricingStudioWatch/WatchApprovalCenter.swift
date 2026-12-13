@@ -45,6 +45,10 @@ struct WatchApprovalItem: Identifiable, Equatable {
 /// through `WatchTrafficGuard`. Overlapping calls share one in-flight request.
 /// The guard detaches that request, so a SwiftUI `.task` restart cancels the
 /// view's task and not the `URLSession` call Watchifier is already answering.
+///
+/// A `dpyc` push is a `WatchPendingFocus` record, written before any of that
+/// work. A roster pass that started earlier, or that was suspended, cannot
+/// clear it or say All Clear. The focused fetch asks for that one recipient.
 @MainActor
 final class WatchApprovalCenter: ObservableObject {
     static let shared = WatchApprovalCenter()
@@ -56,12 +60,19 @@ final class WatchApprovalCenter: ObservableObject {
     @Published private(set) var items: [WatchApprovalItem] = []
     @Published private(set) var pairingNeeded = false
     @Published private(set) var hasLoadedIdentities = false
-    /// False until a `GET /pending` pass hears back. All Clear waits on this,
-    /// so a registration that finishes first cannot say the queue is empty.
+    /// False until a roster pass that is allowed to speak, or a focused fetch
+    /// that got a 200, has heard back. All Clear waits on this, so a
+    /// registration that finishes first cannot say the queue is empty.
+    /// A pass that started before the push, or that spanned a suspension,
+    /// cannot set it.
     @Published private(set) var hasCompletedRefresh = false
-    /// Event id from a `dpyc` push, until that request is on screen or the
-    /// refresh that looked for it comes back without it.
-    @Published private(set) var focusedEventId: String?
+    /// The request a `dpyc` push named. Persisted. Restart keeps it while it
+    /// is unresolved. Only presented, confirmed gone, expiry, and Grant or
+    /// Decline clear it.
+    @Published private(set) var pendingFocus: WatchPendingFocus?
+    /// Back on a queue of two or more hides the forced detail. The record stays.
+    /// A new push turns this on again.
+    @Published private(set) var opensPushedRequest = true
     /// "Granted for 2 hours." or "Declined." until the hold elapses.
     /// A refresh must not clear this early.
     @Published private(set) var outcomeNote: String?
@@ -108,23 +119,45 @@ final class WatchApprovalCenter: ObservableObject {
     private var retryRegisterWhenSpacingAllows = false
     private var updateClock = WatchUpdateClock()
     private var updateCheckInFlight = false
-    /// Recipient from the same push as `focusedEventId`. Not shown.
-    private var focusedRecipient: String?
+    private var suspension = WatchSuspensionTracker()
+    private var rosterPass: WatchRosterPass?
+    private enum PassKind: Equatable {
+        case roster
+        case focused
+    }
+    private var passKind: PassKind?
+    /// The sleep before the next focused fetch. Distinct from the roster retry.
+    private var focusedWait: Task<Void, Never>?
+    /// Bumped when a new focused fetch is armed, so a finished wait cannot
+    /// clear the one that replaced it.
+    private var focusedGeneration = 0
+    private var expiryTask: Task<Void, Never>?
+    private var goneBrief: Task<Void, Never>?
 
     private init() {
         let running = WatchBundleBuild.current()
         buildLine = running.faceLine
         updateClock = WatchUpdateStore.load()
         updateNotice = updateClock.notice
+        pendingFocus = WatchPendingFocusStore.load()
+        armExpiry()
+        if pendingFocus?.state == .confirmedGone {
+            armGoneBrief()
+        }
+    }
+
+    /// Active, inactive, and background. A pass stamped with an older epoch
+    /// was suspended and its answer cannot settle the face.
+    func noteScenePhase(_ phase: WatchScenePhase) {
+        suspension.note(phase)
     }
 
     func register(deviceToken: Data) async {
         lastDeviceToken = deviceToken
-        // A tap already named a request. Registering every identity first
-        // would hold the one wire and leave the face on Checking. The tap's
-        // refresh registers after that request is fetched. A token this
-        // process already registered recently is skipped by the ledger.
-        if focusedEventId != nil && !hasCompletedRefresh {
+        // Opening a named request owns the wire. Registration runs once that
+        // request has a face, from `applyFocus`. A token this process already
+        // registered recently is skipped by the ledger.
+        if pendingFocus?.defersRegistration == true {
             return
         }
         await registerStoredToken()
@@ -138,32 +171,42 @@ final class WatchApprovalCenter: ObservableObject {
     /// Content-free Courier Bridge wake, or an APNs alert that brought the app up.
     func refreshFromWake(_ userInfo: [AnyHashable: Any]) async {
         notePush(userInfo)
-        let woke = CourierBridgeWake.isContentFreeWake(userInfo) || userInfo["aps"] != nil || focusedEventId != nil
+        let woke = CourierBridgeWake.isContentFreeWake(userInfo) || userInfo["aps"] != nil || pendingFocus != nil
         guard woke else { return }
         await refresh()
     }
 
-    /// A tap on Watchifier's alert, including a cold launch from that tap.
-    /// The named recipient is fetched first. Registration runs after, and
-    /// only for identities the ledger does not already consider fresh.
-    func openFromNotification(_ userInfo: [AnyHashable: Any]) async {
-        await openFromNotification(target: WatchPushPayload.target(in: userInfo))
-    }
-
     /// A tap, after `dpyc` has already been read off the non-Sendable payload.
     /// Nil is an old server: refresh, and do not pretend a request was named.
+    /// The record is written before this awaits. The delegate also writes it
+    /// before the hop, so a suspension in between still has the push on disk.
     func openFromNotification(target: WatchPushTarget?) async {
         if let target {
             remember(target)
+        } else {
+            adoptStoredFocus()
         }
         await refresh()
-        await registerStoredToken()
+        if pendingFocus?.defersRegistration != true {
+            await registerStoredToken()
+        }
     }
 
-    /// Drop the pushed-request focus so a queue can show its list again.
+    /// Drop the forced detail so a queue can show its list again.
+    /// The record stays: Back is not "that request is gone".
     func dismissPushFocus() {
-        focusedEventId = nil
-        focusedRecipient = nil
+        assign(\.opensPushedRequest, false)
+    }
+
+    /// Retry on the failed or gone face. A fresh budget, same push.
+    func retryFocusedRequest() {
+        let keysLoaded = !WatchKeyStore.loadRoster().identities.isEmpty
+        assign(\.opensPushedRequest, true)
+        applyFocus(WatchPendingFocusMachine.reduce(
+            pendingFocus,
+            .retry(keysLoaded: keysLoaded),
+            now: Date()
+        ))
     }
 
     /// Remember a `dpyc` target. A push without one leaves the current focus
@@ -174,15 +217,24 @@ final class WatchApprovalCenter: ObservableObject {
         remember(target)
     }
 
+    /// Synchronous. Adopts the record the delegate wrote, then promotes it
+    /// once keys are on the wrist. A second delivery of the same id does not
+    /// reset the attempt budget.
     private func remember(_ target: WatchPushTarget) {
-        focusedRecipient = target.recipient
-        let alreadyShown = items.contains { WatchPushPayload.sameEvent($0.eventId, target.eventId) }
-        if focusedEventId != target.eventId {
-            focusedEventId = target.eventId
-        }
-        if !alreadyShown {
-            assign(\.hasCompletedRefresh, false)
-        }
+        adoptStoredFocus()
+        let keysLoaded = !WatchKeyStore.loadRoster().identities.isEmpty
+        let now = Date()
+        assign(\.opensPushedRequest, true)
+        applyFocus(WatchPendingFocusMachine.reduce(
+            pendingFocus,
+            .receive(
+                eventId: target.eventId,
+                recipient: target.recipient,
+                at: now,
+                keysLoaded: keysLoaded
+            ),
+            now: now
+        ))
     }
 
     /// The leading identity answered. If it is the pushed request, put that
@@ -190,14 +242,16 @@ final class WatchApprovalCenter: ObservableObject {
     /// rest of the roster is still walking, and an empty answer here is not
     /// All Clear.
     func integratePriorityBatch(_ batch: WatchApprovalRoster.Batch, epoch: Int) {
-        guard epoch == decisionEpoch, let focus = focusedEventId else { return }
-        guard batch.events.contains(where: { WatchPushPayload.sameEvent($0.id, focus) }) else { return }
+        guard epoch == decisionEpoch, let focus = pendingFocus else { return }
+        guard focus.isUnresolved || focus.state == .presented else { return }
+        guard batch.events.contains(where: { WatchPushPayload.sameEvent($0.id, focus.eventId) }) else { return }
         let roster = WatchKeyStore.loadRoster()
         let now = Date()
         resolved.prune(now: now)
         let owned = WatchApprovalRoster.merge([batch], hiding: resolved, now: now)
         let found = classify(owned, identities: roster.identities)
-            .filter { WatchPushPayload.sameEvent($0.eventId, focus) }
+            .filter { WatchPushPayload.sameEvent($0.eventId, focus.eventId) }
+            .filter { !resolved.contains($0.eventId, now: now) }
         guard !found.isEmpty else { return }
         var next = items
         for item in found where !next.contains(where: { WatchPushPayload.sameEvent($0.eventId, item.eventId) }) {
@@ -206,6 +260,8 @@ final class WatchApprovalCenter: ObservableObject {
         assign(\.items, next.sorted { $0.expiresAt < $1.expiresAt })
         assign(\.pairingNeeded, false)
         assign(\.hasLoadedIdentities, true)
+        assign(\.hasCompletedRefresh, true)
+        applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .found, now: now))
     }
 
     /// Polite poll while Grant Proxy is on screen. The view's `.task` owns
@@ -235,12 +291,15 @@ final class WatchApprovalCenter: ObservableObject {
     /// Watchifier calls and an in-flight Grant. Reloads keys on the next
     /// `refresh` / `registerStoredToken`. Those asks go through the guard, so
     /// a Restart inside the floor does not send. Does not call `exit`.
+    /// An unresolved push is kept and the focused fetch is asked again.
     func restart() async {
         guard !isRestarting else { return }
         isRestarting = true
         defer { isRestarting = false }
 
+        let keysLoaded = !WatchKeyStore.loadRoster().identities.isEmpty
         clearTransientMemory()
+        assign(\.opensPushedRequest, true)
         retryWhenSpacingAllows = true
         retryRegisterWhenSpacingAllows = true
         approveTask?.cancel()
@@ -250,14 +309,26 @@ final class WatchApprovalCenter: ObservableObject {
         // both would poll. The new loop starts only after cancel has landed,
         // so its retry is not the one this function then cancels.
         foregroundGeneration += 1
+        focusedWait?.cancel()
+        focusedWait = nil
         cancelPollRetry()
         cancelRegisterRetry()
         await traffic.cancelInFlight()
         cancelPollRetry()
         cancelRegisterRetry()
+        // After the in-flight call is cancelled, so this fetch is not the one
+        // cancel just stopped. Unresolved records stay. Presented rows were
+        // cleared with the queue, so that request is opened again.
+        applyFocus(WatchPendingFocusMachine.reduce(
+            pendingFocus,
+            .restart(keysLoaded: keysLoaded),
+            now: Date()
+        ))
         foregroundLoop += 1
         WKApplication.shared().registerForRemoteNotifications()
-        await registerStoredToken()
+        if pendingFocus?.defersRegistration != true {
+            await registerStoredToken()
+        }
         // The catalog fetch can take its timeout. It must not keep Restart disabled.
         isRestarting = false
         await considerUpdateCheck()
@@ -299,44 +370,24 @@ final class WatchApprovalCenter: ObservableObject {
     }
 
     func refresh() async {
+        adoptStoredFocus()
+        expireFocusIfNeeded()
         let roster = WatchKeyStore.loadRoster()
         guard !roster.identities.isEmpty else {
             retryWhenSpacingAllows = false
             showEmpty(roster)
             return
         }
-        let refs = roster.identities.map {
-            WatchIdentityRef(npub: $0.npub, publicKeyHex: $0.publicKeyHex)
-        }
-        let leading = WatchRecipientMatch.npub(matching: focusedRecipient, in: refs)
-        let bridges = bridges(for: roster.identities)
-        let epoch = decisionEpoch
-        let outcome = await traffic.runPending {
-            await WatchApprovalRoster.poll(bridges, leadingNpub: leading, onBatch: { batch in
-                await MainActor.run {
-                    WatchApprovalCenter.shared.integratePriorityBatch(batch, epoch: epoch)
-                }
-            })
-        }
-        // Joiners and calls inside the floor must not publish. Publishing
-        // the same screen again is what made watchOS resign active and
-        // start the next poll. A poll that started before Restart lost the
-        // epoch race and must not publish either.
-        switch outcome {
-        case .performed(let report):
-            guard epoch == decisionEpoch else { return }
-            armPollRetry(outcome)
-            adopt(roster)
-            await applyPoll(report, roster: roster, epoch: epoch)
-        case .suppressed(let retryAfter):
-            if let focus = focusedEventId,
-               !items.contains(where: { WatchPushPayload.sameEvent($0.eventId, focus) }) {
-                schedulePollRetry(after: retryAfter)
+        if shouldFocusFetch {
+            // A retry is already armed. Starting another here would spend an
+            // attempt inside the backoff, or join the roster pass and treat
+            // its answer as this identity's.
+            if focusedWait == nil {
+                await performFocusedFetch(roster: roster)
             }
-            armPollRetry(outcome)
-        case .shared(_):
-            armPollRetry(outcome)
+            return
         }
+        await performRosterPass(roster: roster)
     }
 
     @discardableResult
@@ -404,6 +455,7 @@ final class WatchApprovalCenter: ObservableObject {
             guard epoch == decisionEpoch, !Task.isCancelled else { return false }
             resolved.insert(item.eventId, now: Date())
             dismiss(item)
+            resolveFocus(item.eventId)
             let chosenCode = chosen.trimmingCharacters(in: .whitespacesAndNewlines)
             let code = chosenCode.isEmpty ? ProofApprovalService.defaultDuration : chosenCode
             noteDecision(WatchAllowAccessFace.granted(for: ProofApprovalService.durationLabel(for: code)))
@@ -428,6 +480,7 @@ final class WatchApprovalCenter: ObservableObject {
         ) else { return }
         resolved.insert(item.eventId, now: Date())
         dismiss(item)
+        resolveFocus(item.eventId)
         noteDecision(WatchAllowAccessFace.declined)
     }
 
@@ -680,6 +733,22 @@ final class WatchApprovalCenter: ObservableObject {
         // A poll that lost the epoch race belongs to the session Restart
         // already cleared. It must not put rows back or schedule a retry.
         guard epoch == decisionEpoch else { return }
+        adoptStoredFocus()
+        let effect = WatchRosterPassAdmission.effect(
+            pass: rosterPass,
+            focus: pendingFocus,
+            currentSuspensionEpoch: suspension.value,
+            now: Date()
+        )
+        // A pass that started before the push, or that was suspended, still
+        // holds the answer it fetched then. It must not settle, clear the
+        // record, or become All Clear. The focused fetch owns that request.
+        guard effect.maySetCompletedRefresh else {
+            if shouldFocusFetch, focusedWait == nil {
+                scheduleFocusedFetch(after: 0)
+            }
+            return
+        }
         assign(\.pairingNeeded, false)
         if let next = WatchPollPresentation.replacementItems(
             successfulKeyCount: report.batches.count,
@@ -689,10 +758,20 @@ final class WatchApprovalCenter: ObservableObject {
         }
         if report.batches.count > 0 {
             assign(\.hasCompletedRefresh, true)
-            if let focus = focusedEventId,
-               !items.contains(where: { WatchPushPayload.sameEvent($0.eventId, focus) }) {
-                focusedEventId = nil
-                focusedRecipient = nil
+            if let focus = pendingFocus, focus.isUnresolved || focus.state == .presented {
+                let named = report.batches.contains { batch in
+                    batch.events.contains { WatchPushPayload.sameEvent($0.id, focus.eventId) }
+                }
+                if items.contains(where: { WatchPushPayload.sameEvent($0.eventId, focus.eventId) }) {
+                    applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .found, now: Date()))
+                } else if named, focus.isUnresolved {
+                    // The wrap was in the 200 and did not become a row.
+                    applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .decryptFailed, now: Date()))
+                } else if shouldFocusFetch, focusedWait == nil {
+                    // This pass was allowed to settle and still did not hold
+                    // the named request. Ask that identity on its own.
+                    scheduleFocusedFetch(after: 0)
+                }
             }
         }
         settleOutcome()
@@ -861,8 +940,8 @@ final class WatchApprovalCenter: ObservableObject {
         assign(\.pairingNeeded, cleared.pairingNeeded)
         assign(\.hasLoadedIdentities, cleared.hasLoadedIdentities)
         assign(\.hasCompletedRefresh, cleared.hasCompletedRefresh)
-        focusedEventId = nil
-        focusedRecipient = nil
+        // `pendingFocus` is not session memory. Restart keeps an unresolved
+        // record and asks for it again.
     }
 
     private func armPollRetry(_ outcome: WatchCadenceOutcome<WatchApprovalRoster.PollReport>) {
@@ -887,9 +966,291 @@ final class WatchApprovalCenter: ObservableObject {
         scheduleRegisterRetry(after: delay)
     }
 
+    /// `GET /pending` for every identity. The stamp is taken when the guard
+    /// actually starts the pass, which is the moment the first request may leave.
+    private func performRosterPass(roster: WatchKeyStore.Roster) async {
+        let refs = roster.identities.map {
+            WatchIdentityRef(npub: $0.npub, publicKeyHex: $0.publicKeyHex)
+        }
+        let leading = WatchRecipientMatch.npub(matching: pendingFocus?.recipient, in: refs)
+        let bridges = bridges(for: roster.identities)
+        let epoch = decisionEpoch
+        let outcome = await traffic.runPending {
+            let startedAt = Date()
+            await MainActor.run {
+                WatchApprovalCenter.shared.notePass(startedAt: startedAt, kind: .roster)
+            }
+            return await WatchApprovalRoster.poll(bridges, leadingNpub: leading, onBatch: { batch in
+                await MainActor.run {
+                    WatchApprovalCenter.shared.integratePriorityBatch(batch, epoch: epoch)
+                }
+            })
+        }
+        // Joiners and calls inside the floor must not publish. Publishing
+        // the same screen again is what made watchOS resign active and
+        // start the next poll. A poll that started before Restart lost the
+        // epoch race and must not publish either. A `.shared` roster answer
+        // is not the focused fetch: that path re-arms itself.
+        switch outcome {
+        case .performed(let report):
+            guard epoch == decisionEpoch else { return }
+            armPollRetry(outcome)
+            adopt(roster)
+            await applyPoll(report, roster: roster, epoch: epoch)
+        case .suppressed(let retryAfter):
+            if shouldFocusFetch {
+                scheduleFocusedFetch(after: retryAfter)
+            }
+            armPollRetry(outcome)
+        case .shared:
+            if shouldFocusFetch, passKind != .focused {
+                scheduleFocusedFetch(after: CourierBridgeDoctrine.minimumPendingSpacing)
+            }
+            armPollRetry(outcome)
+        }
+    }
+
+    /// One identity: the push's recipient. `.shared` and `.suppressed` do not
+    /// count as an attempt and do not read the roster pass's answer.
+    private func performFocusedFetch(roster: WatchKeyStore.Roster) async {
+        let epoch = decisionEpoch
+        if pendingFocus?.state == .awaitingKeys {
+            applyFocus(
+                WatchPendingFocusMachine.reduce(pendingFocus, .keysLoaded, now: Date()),
+                schedule: false
+            )
+        } else if pendingFocus?.state == .presented {
+            // The row is gone. This fetch opens that same request again.
+            applyFocus(
+                WatchPendingFocusMachine.reduce(pendingFocus, .restart(keysLoaded: true), now: Date()),
+                schedule: false
+            )
+        }
+        guard shouldFocusFetch, epoch == decisionEpoch else { return }
+        guard let focus = pendingFocus else { return }
+        let refs = roster.identities.map {
+            WatchIdentityRef(npub: $0.npub, publicKeyHex: $0.publicKeyHex)
+        }
+        guard let npub = WatchRecipientMatch.npub(matching: focus.recipient, in: refs),
+              let identity = roster.identities.first(where: { $0.npub == npub }) else {
+            applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .keysMissing, now: Date()))
+            return
+        }
+        let bridges = bridges(for: [identity])
+        let outcome = await traffic.runPending {
+            let startedAt = Date()
+            await MainActor.run {
+                WatchApprovalCenter.shared.notePass(startedAt: startedAt, kind: .focused)
+            }
+            return await WatchApprovalRoster.poll(bridges, onBatch: { batch in
+                await MainActor.run {
+                    WatchApprovalCenter.shared.integratePriorityBatch(batch, epoch: epoch)
+                }
+            })
+        }
+        // Restart bumps `decisionEpoch` and is how a cancelled fetch is dropped.
+        // A view rebuild also cancels this task; the report is still the answer
+        // to the fetch that already ran, so cancellation alone is not a miss.
+        guard epoch == decisionEpoch else { return }
+        let leaderWasFocused = passKind == .focused
+        switch WatchFocusedFetchDisposition.disposition(
+            outcome,
+            leaderWasFocused: leaderWasFocused,
+            sharedWait: CourierBridgeDoctrine.minimumPendingSpacing
+        ) {
+        case .apply:
+            if case .performed(let report) = outcome {
+                handleFocused(report, roster: roster, epoch: epoch)
+            }
+        case .rearm(let delay):
+            scheduleFocusedFetch(after: delay)
+        case .ignore:
+            break
+        }
+    }
+
+    private func handleFocused(
+        _ report: WatchApprovalRoster.PollReport,
+        roster: WatchKeyStore.Roster,
+        epoch: Int
+    ) {
+        guard epoch == decisionEpoch else { return }
+        guard let focus = pendingFocus else { return }
+        // No batch and no fault means the call was cancelled, or it never
+        // started. That is not an attempt.
+        if report.batches.isEmpty && report.failed.isEmpty {
+            applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .cancelled, now: Date()))
+            return
+        }
+        if report.batches.isEmpty {
+            recordDiagnostics(report.failed)
+            applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .transportFailed, now: Date()))
+            return
+        }
+        adopt(roster)
+        assign(\.hasCompletedRefresh, true)
+        assign(\.pairingNeeded, false)
+        assign(\.faceNotice, nil as String?)
+        let now = Date()
+        if resolved.contains(focus.eventId, now: now) {
+            resolveFocus(focus.eventId)
+            return
+        }
+        let hasEvent = report.batches.contains { batch in
+            batch.events.contains { WatchPushPayload.sameEvent($0.id, focus.eventId) }
+        }
+        if !hasEvent {
+            applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .absent, now: now))
+            return
+        }
+        resolved.prune(now: now)
+        let owned = WatchApprovalRoster.merge(report.batches, hiding: resolved, now: now)
+        let found = classify(owned, identities: roster.identities)
+            .filter { WatchPushPayload.sameEvent($0.eventId, focus.eventId) }
+            .filter { !resolved.contains($0.eventId, now: now) }
+        if found.isEmpty {
+            applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .decryptFailed, now: now))
+            return
+        }
+        var next = items
+        for item in found where !next.contains(where: { WatchPushPayload.sameEvent($0.eventId, item.eventId) }) {
+            next.append(item)
+        }
+        assign(\.items, next.sorted { $0.expiresAt < $1.expiresAt })
+        applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .found, now: now))
+    }
+
+    private var shouldFocusFetch: Bool {
+        guard let focus = pendingFocus, !focus.expired(at: Date()) else { return false }
+        switch focus.state {
+        case .awaitingKeys, .fetching:
+            return true
+        case .presented:
+            return !items.contains { WatchPushPayload.sameEvent($0.eventId, focus.eventId) }
+        case .idle, .confirmedGone, .failed:
+            return false
+        }
+    }
+
+    private func notePass(startedAt: Date, kind: PassKind) {
+        rosterPass = WatchRosterPass(startedAt: startedAt, suspensionEpoch: suspension.value)
+        passKind = kind
+    }
+
+    private func adoptStoredFocus() {
+        let stored = WatchPendingFocusStore.load()
+        guard stored != pendingFocus else { return }
+        pendingFocus = stored
+    }
+
+    private func expireFocusIfNeeded() {
+        guard let focus = pendingFocus, focus.expired(at: Date()) else { return }
+        applyFocus(WatchPendingFocusMachine.reduce(focus, .tick(Date()), now: Date()))
+    }
+
+    private func resolveFocus(_ eventId: String) {
+        applyFocus(WatchPendingFocusMachine.reduce(
+            pendingFocus,
+            .resolved(eventId: eventId),
+            now: Date()
+        ))
+    }
+
+    /// `schedule` is false when the caller is about to run the fetch itself,
+    /// so a promotion does not start a second one.
+    private func applyFocus(_ transition: WatchPendingFocusTransition, schedule: Bool = true) {
+        let previous = pendingFocus
+        let next = transition.record
+        if previous?.state != next?.state {
+            let label = next.map { String(describing: $0.state) } ?? "idle"
+            watchApprovalLogger.notice("Pending focus \(label, privacy: .public)")
+        }
+        let wasDeferring = previous?.defersRegistration == true
+        if previous != next {
+            pendingFocus = next
+            WatchPendingFocusStore.save(next)
+        }
+        if schedule {
+            switch transition.command {
+            case .fetchNow:
+                scheduleFocusedFetch(after: 0)
+            case .fetchAfter(let delay):
+                scheduleFocusedFetch(after: delay)
+            case nil:
+                if next?.isUnresolved != true {
+                    focusedWait?.cancel()
+                    focusedWait = nil
+                }
+            }
+        }
+        if next?.state == .confirmedGone, previous?.state != .confirmedGone {
+            armGoneBrief()
+        } else if next?.state != .confirmedGone {
+            goneBrief?.cancel()
+            goneBrief = nil
+        }
+        if next?.receivedAt != previous?.receivedAt || next == nil || expiryTask == nil {
+            armExpiry()
+        }
+        if wasDeferring, let next, !next.defersRegistration {
+            Task { await self.registerStoredToken() }
+        }
+    }
+
+    private func scheduleFocusedFetch(after delay: TimeInterval) {
+        focusedWait?.cancel()
+        focusedGeneration += 1
+        let generation = focusedGeneration
+        focusedWait = Task { @MainActor in
+            defer {
+                if self.focusedGeneration == generation {
+                    self.focusedWait = nil
+                }
+            }
+            if delay > 0 {
+                try? await Task.sleep(for: .seconds(delay))
+            }
+            guard !Task.isCancelled, self.focusedGeneration == generation else { return }
+            let roster = WatchKeyStore.loadRoster()
+            guard !roster.identities.isEmpty else {
+                self.showEmpty(roster)
+                return
+            }
+            await self.performFocusedFetch(roster: roster)
+        }
+    }
+
+    private func armExpiry() {
+        expiryTask?.cancel()
+        guard let record = pendingFocus else {
+            expiryTask = nil
+            return
+        }
+        let remaining = record.receivedAt.addingTimeInterval(WatchifierPending.ttl).timeIntervalSinceNow
+        guard remaining > 0 else {
+            expiryTask = nil
+            applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .tick(Date()), now: Date()))
+            return
+        }
+        expiryTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(remaining))
+            guard !Task.isCancelled else { return }
+            self.applyFocus(WatchPendingFocusMachine.reduce(self.pendingFocus, .tick(Date()), now: Date()))
+        }
+    }
+
+    private func armGoneBrief() {
+        goneBrief?.cancel()
+        goneBrief = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(WatchPendingFocusTiming.confirmedGoneHold))
+            guard !Task.isCancelled else { return }
+            guard self.pendingFocus?.state == .confirmedGone else { return }
+            self.applyFocus(WatchPendingFocusMachine.reduce(self.pendingFocus, .briefElapsed, now: Date()))
+        }
+    }
+
     private func showEmpty(_ roster: WatchKeyStore.Roster) {
-        focusedEventId = nil
-        focusedRecipient = nil
+        applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .keysMissing, now: Date()))
         skippedInvalidCount = roster.skippedInvalidCount
         if roster.skippedInvalidCount > 0 {
             showUnusableKeys()

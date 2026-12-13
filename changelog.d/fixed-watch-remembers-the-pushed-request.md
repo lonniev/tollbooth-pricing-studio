@@ -1,0 +1,1 @@
+- A Watchifier tap remembers the request it just named, including across a cold launch. A roster pass that started before that push, or that was suspended mid-pass, can no longer finish late and say All Clear while the request is still pending. The face says "Opening the request…" until the request is on screen, and it says when the request is gone or could not be loaded.

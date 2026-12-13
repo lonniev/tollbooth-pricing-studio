@@ -7,11 +7,17 @@ import Foundation
 /// before All Clear, so a refresh that returns an empty queue cannot skip it.
 public enum WatchRootScreen: Equatable, Sendable {
     case loading
+    /// A push named a request that is not on screen yet.
+    case openingRequest
     case pairing
     case decision
     case queue
     case confirmation
     case notice
+    /// The focused fetch used its attempts. Retry is on this face.
+    case focusFailed
+    /// The bridge answered and that request was not pending. Retry is on this face.
+    case focusGone
     case allClear
 }
 
@@ -25,14 +31,30 @@ public enum WatchRootRouting {
     /// (a registration finished) while the first `GET /pending` is still
     /// out. That used to take the All Clear branch for several seconds
     /// after a notification tap.
+    ///
+    /// `focus` is the pushed request. Opening, failed, and gone replace
+    /// All Clear even when a refresh has already completed. A roster pass
+    /// that finished without the named event does not get to say the queue
+    /// is empty while that record is unresolved.
     public static func screen(
         pairingNeeded: Bool,
         hasLoadedIdentities: Bool,
         hasCompletedRefresh: Bool,
         itemCount: Int,
         outcomeNote: String?,
-        faceNotice: String?
+        faceNotice: String?,
+        focus: WatchPendingFocusFace = .none
     ) -> WatchRootScreen {
+        switch focus {
+        case .opening:
+            return .openingRequest
+        case .failed:
+            return .focusFailed
+        case .confirmedGone:
+            return .focusGone
+        case .presented, .none:
+            break
+        }
         if pairingNeeded { return .pairing }
         if itemCount >= 2 { return .queue }
         if itemCount == 1 { return .decision }
@@ -41,6 +63,9 @@ public enum WatchRootRouting {
         }
         let notice = faceNotice?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !notice.isEmpty { return .notice }
+        if focus == .presented {
+            return .openingRequest
+        }
         if !hasCompletedRefresh || !hasLoadedIdentities {
             return .loading
         }

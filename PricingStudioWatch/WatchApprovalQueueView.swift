@@ -4,9 +4,14 @@ import SwiftUI
 /// Pending proxy grants only. One request is the decision. Two or more are a queue.
 struct WatchApprovalQueueView: View {
     @ObservedObject var center: WatchApprovalCenter
+    @Environment(\.scenePhase) private var scenePhase
     /// Set when a row in the two-or-more queue is open. One pending request
     /// does not use this: that decision is the root.
     @State private var openedEventId: String?
+
+    private var focusFace: WatchPendingFocusFace {
+        WatchPendingFocusFace.resolve(center.pendingFocus)
+    }
 
     private var screen: WatchRootScreen {
         WatchRootRouting.screen(
@@ -15,7 +20,8 @@ struct WatchApprovalQueueView: View {
             hasCompletedRefresh: center.hasCompletedRefresh,
             itemCount: center.items.count,
             outcomeNote: center.outcomeNote,
-            faceNotice: center.faceNotice
+            faceNotice: center.faceNotice,
+            focus: focusFace
         )
     }
 
@@ -28,13 +34,13 @@ struct WatchApprovalQueueView: View {
                     onBack: center.items.count > 1 ? { center.dismissPushFocus() } : nil
                 )
                 .id(item.eventId)
-            } else if center.focusedEventId != nil, !center.hasCompletedRefresh, !center.pairingNeeded {
-                // The tap named a request that is not loaded yet. An older
-                // queue, or All Clear, would be the wrong screen.
-                queuedLoading
             } else {
                 queued
             }
+        }
+        .onAppear { center.noteScenePhase(Self.phase(scenePhase)) }
+        .onChange(of: scenePhase) { _, phase in
+            center.noteScenePhase(Self.phase(phase))
         }
         .onChange(of: center.items.map(\.eventId)) { _, ids in
             if let openedEventId, !ids.contains(openedEventId) {
@@ -48,33 +54,66 @@ struct WatchApprovalQueueView: View {
         .task(id: center.foregroundLoop) { await center.maintainWhileActive() }
     }
 
-    /// The request a tap named, once it is actually in the queue.
+    /// The request a tap named, once it has been decrypted and is in the queue.
     private var pushedItem: WatchApprovalItem? {
+        guard center.opensPushedRequest, focusFace == .presented else { return nil }
         guard let eventId = WatchPushedRequestRouting.eventToOpen(
-            focusedEventId: center.focusedEventId,
+            focusedEventId: center.pendingFocus?.eventId,
             eventIds: center.items.map(\.eventId)
         ) else { return nil }
         return center.items.first { WatchPushPayload.sameEvent($0.eventId, eventId) }
     }
 
     /// Checking, or opening the request a tap named. Not All Clear.
-    private var queuedLoading: some View {
+    /// One or two lines. 41 mm scales the headline; 45 mm and 49 mm fit it,
+    /// and a wrap still fits the bezel.
+    private func queuedLoading(_ title: String) -> some View {
         titled {
             VStack(spacing: 8) {
                 ProgressView()
-                // One or two lines. 41 mm scales the headline; 45 mm and
-                // 49 mm fit it, and a wrap still fits the bezel.
-                Text(WatchAllowAccessFace.checkingTitle(
-                    openingPushedRequest: center.focusedEventId != nil
-                ))
-                .font(.headline)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .minimumScaleFactor(WatchFaceLayout.minimumScale)
-                .allowsTightening(true)
-                .frame(maxWidth: .infinity)
+                Text(title)
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(WatchFaceLayout.minimumScale)
+                    .allowsTightening(true)
+                    .frame(maxWidth: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// Failed, or confirmed gone. Retry stays on the face. All Clear does not.
+    private func focusMessage(_ title: String) -> some View {
+        titled {
+            VStack(spacing: 8) {
+                Text(title)
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(WatchFaceLayout.minimumScale)
+                    .allowsTightening(true)
+                    .frame(maxWidth: .infinity)
+                Button(WatchAllowAccessFace.retry) {
+                    center.retryFocusedRequest()
+                }
+                .buttonStyle(.bordered)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 4)
+        }
+    }
+
+    private static func phase(_ phase: ScenePhase) -> WatchScenePhase {
+        switch phase {
+        case .active:
+            return .active
+        case .inactive:
+            return .inactive
+        case .background:
+            return .background
+        @unknown default:
+            return .background
         }
     }
 
@@ -82,7 +121,13 @@ struct WatchApprovalQueueView: View {
         Group {
             switch screen {
             case .loading:
-                queuedLoading
+                queuedLoading(WatchAllowAccessFace.focusTitle(for: .loading) ?? WatchAllowAccessFace.checkingForRequests)
+            case .openingRequest:
+                queuedLoading(WatchAllowAccessFace.focusTitle(for: .openingRequest) ?? WatchAllowAccessFace.openingRequest)
+            case .focusFailed:
+                focusMessage(WatchAllowAccessFace.focusTitle(for: .focusFailed) ?? WatchAllowAccessFace.couldNotLoadRequest)
+            case .focusGone:
+                focusMessage(WatchAllowAccessFace.focusTitle(for: .focusGone) ?? WatchAllowAccessFace.requestNoLongerPending)
             case .pairing:
                 titled { pairing }
             case .notice, .allClear:

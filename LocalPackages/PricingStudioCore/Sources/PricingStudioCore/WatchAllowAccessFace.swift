@@ -23,6 +23,31 @@ public enum WatchAllowAccessFace {
     public static func checkingTitle(openingPushedRequest: Bool) -> String {
         openingPushedRequest ? openingRequest : checkingForRequests
     }
+
+    /// The focused fetch used its attempts. Shown with Retry, not All Clear.
+    public static let couldNotLoadRequest = "Couldn't load the request"
+    /// A 200 that never contained the named event. Shown with Retry, briefly,
+    /// then the normal face. Not a silent All Clear.
+    public static let requestNoLongerPending = "That request is no longer pending"
+    public static let retry = "Retry"
+
+    /// The sentence for a progress or focus face. Nil on every other screen,
+    /// so the queue and All Clear cannot pick up the opening line by accident.
+    public static func focusTitle(for screen: WatchRootScreen) -> String? {
+        switch screen {
+        case .openingRequest:
+            return openingRequest
+        case .loading:
+            return checkingForRequests
+        case .focusFailed:
+            return couldNotLoadRequest
+        case .focusGone:
+            return requestNoLongerPending
+        case .pairing, .decision, .queue, .confirmation, .notice, .allClear:
+            return nil
+        }
+    }
+
     public static let declined = "Declined."
 
     /// Primary button on the decision screen. `durationLabel` is already
