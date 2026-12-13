@@ -31,9 +31,9 @@ final class WatchBuildInfoTests: XCTestCase {
         let line = WatchRunningBuild(
             marketingVersion: " 10.20.30 ",
             build: "999999",
-            commit: "ABCDEFG"
+            commit: "ABCDEF0"
         ).faceLine
-        XCTAssertEqual(line, "10.20.30 (999999) · abcdefg")
+        XCTAssertEqual(line, "10.20.30 (999999) · abcdef0")
         XCTAssertFalse(line.contains("\n"))
         XCTAssertLessThanOrEqual(line.count, 32)
     }

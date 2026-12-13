@@ -1160,7 +1160,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "sh \"${SRCROOT}/scripts/stamp-watch-commit.sh\"\n";
+			shellScript = "dest=\"${TARGET_BUILD_DIR}/${WRAPPER_NAME}/GitCommit.txt\"\nmkdir -p \"$(dirname \"$dest\")\"\nraw=\"${GIT_COMMIT:-${GITHUB_SHA:-}}\"\ncommit=$(printf '%s' \"$raw\" | tr 'A-F' 'a-f' | tr -cd '0-9a-f' | cut -c1-7)\ncase \"$commit\" in\n  [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;\n  *) commit=\"\" ;;\nesac\nprintf '%s' \"$commit\" > \"$dest\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

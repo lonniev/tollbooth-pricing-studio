@@ -34,8 +34,10 @@ Settings. The Watch reads the same preference.
 `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`, the same variables the
 iOS app uses. `testflight.yml` passes one pair of values into the archive,
 which applies to both targets, and then checks the built plists match.
-The archive also stamps the short git commit into `GitCommit.txt`. All
-Clear shows the version, the build, and that commit on one line.
+The Watch target's Stamp Git Commit phase writes the short git commit
+into `GitCommit.txt` from `GIT_COMMIT` or `GITHUB_SHA`. TestFlight sets
+`GIT_COMMIT` to `github.sha`. All Clear shows the version, the build,
+and that commit on one line.
 
 Restart, on the trailing side of the Grant Proxy title, clears the queue,
 the face, and remembered decisions, cancels in-flight Watchifier calls, and
