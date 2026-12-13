@@ -226,17 +226,28 @@ public enum WatchApprovalRoster {
     /// `POST /register` for every bridge. One failure does not skip the rest.
     /// A cancelled call is not a failure: the next attempt may still register
     /// the other keys, and the face does not treat it as an outage.
+    ///
+    /// `leadingNpub` is posted first. After the first call, `spacing` elapses
+    /// before the next one. When this task is cancelled, the pass stops
+    /// instead of starting the identities it has not reached.
     public static func registerAll<Bridge: WatchIdentityBridge>(
         _ bridges: [Bridge],
         deviceToken: String,
         environment: WatchifierEnvironment,
         bundleId: String,
-        relays: [URL]
+        relays: [URL],
+        leadingNpub: String? = nil,
+        spacing: TimeInterval = CourierBridgeDoctrine.rosterRequestSpacing,
+        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     ) async -> RegistrationReport {
         var registered: [String] = []
         var failed: [IdentityFailure] = []
         var cancelled = 0
-        for bridge in bridges {
+        for (index, bridge) in leadingFirst(bridges, npub: leadingNpub).enumerated() {
+            guard await continuePass(index: index, spacing: spacing, sleep: sleep) else {
+                cancelled += 1
+                break
+            }
             do {
                 try await bridge.register(
                     deviceToken: deviceToken,
@@ -249,6 +260,7 @@ public enum WatchApprovalRoster {
                 switch WatchWireFault.classify(error) {
                 case .cancelled:
                     cancelled += 1
+                    if Task.isCancelled { break }
                 case .transient(let message):
                     failed.append(IdentityFailure(npub: bridge.npub, message: message, kind: .transient))
                 case .terminal(let message):
@@ -262,20 +274,37 @@ public enum WatchApprovalRoster {
     /// `GET /pending` for every bridge. One failure does not skip the rest.
     /// A cancelled call is counted apart from `failed`, so it cannot become
     /// the outage sentence.
+    ///
+    /// `leadingNpub` is fetched first. `onBatch` runs as soon as that identity
+    /// answers, before the gap and the rest of the roster, so a pushed
+    /// request can reach the face without waiting out every other key.
+    /// `spacing` is the gap before each call after the first. Cancelling this
+    /// task stops the pass: identities not started are not fetched.
     public static func poll<Bridge: WatchIdentityBridge>(
-        _ bridges: [Bridge]
+        _ bridges: [Bridge],
+        leadingNpub: String? = nil,
+        spacing: TimeInterval = CourierBridgeDoctrine.rosterRequestSpacing,
+        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
+        onBatch: (@Sendable (Batch) async -> Void)? = nil
     ) async -> PollReport {
         var batches: [Batch] = []
         var failed: [IdentityFailure] = []
         var cancelled = 0
-        for bridge in bridges {
+        for (index, bridge) in leadingFirst(bridges, npub: leadingNpub).enumerated() {
+            guard await continuePass(index: index, spacing: spacing, sleep: sleep) else {
+                cancelled += 1
+                break
+            }
             do {
                 let events = try await bridge.fetchPending()
-                batches.append(Batch(ownerNpub: bridge.npub, events: events))
+                let batch = Batch(ownerNpub: bridge.npub, events: events)
+                batches.append(batch)
+                await onBatch?(batch)
             } catch {
                 switch WatchWireFault.classify(error) {
                 case .cancelled:
                     cancelled += 1
+                    if Task.isCancelled { break }
                 case .transient(let message):
                     failed.append(IdentityFailure(npub: bridge.npub, message: message, kind: .transient))
                 case .terminal(let message):
@@ -284,6 +313,39 @@ public enum WatchApprovalRoster {
             }
         }
         return PollReport(batches: batches, failed: failed, cancelledCount: cancelled)
+    }
+
+    /// `npub` moves to the front when it is in the list. An unknown npub
+    /// leaves the saved order alone.
+    private static func leadingFirst<Bridge: WatchIdentityBridge>(
+        _ bridges: [Bridge],
+        npub: String?
+    ) -> [Bridge] {
+        guard let raw = npub?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return bridges
+        }
+        guard let index = bridges.firstIndex(where: { $0.npub == raw }) else { return bridges }
+        var copy = bridges
+        let lead = copy.remove(at: index)
+        copy.insert(lead, at: 0)
+        return copy
+    }
+
+    /// False when this task is cancelled, including a gap that was cancelled.
+    /// The caller does not start that request.
+    private static func continuePass(
+        index: Int,
+        spacing: TimeInterval,
+        sleep: @escaping @Sendable (TimeInterval) async throws -> Void
+    ) async -> Bool {
+        if Task.isCancelled { return false }
+        guard index > 0, spacing > 0 else { return true }
+        do {
+            try await sleep(spacing)
+        } catch {
+            if error is CancellationError || Task.isCancelled { return false }
+        }
+        return !Task.isCancelled
     }
 
     /// Merge pending lists. The first bridge that returned an event id owns it.

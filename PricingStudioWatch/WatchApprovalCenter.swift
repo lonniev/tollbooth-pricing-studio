@@ -56,6 +56,12 @@ final class WatchApprovalCenter: ObservableObject {
     @Published private(set) var items: [WatchApprovalItem] = []
     @Published private(set) var pairingNeeded = false
     @Published private(set) var hasLoadedIdentities = false
+    /// False until a `GET /pending` pass hears back. All Clear waits on this,
+    /// so a registration that finishes first cannot say the queue is empty.
+    @Published private(set) var hasCompletedRefresh = false
+    /// Event id from a `dpyc` push, until that request is on screen or the
+    /// refresh that looked for it comes back without it.
+    @Published private(set) var focusedEventId: String?
     /// "Granted for 2 hours." or "Declined." until the hold elapses.
     /// A refresh must not clear this early.
     @Published private(set) var outcomeNote: String?
@@ -102,6 +108,8 @@ final class WatchApprovalCenter: ObservableObject {
     private var retryRegisterWhenSpacingAllows = false
     private var updateClock = WatchUpdateClock()
     private var updateCheckInFlight = false
+    /// Recipient from the same push as `focusedEventId`. Not shown.
+    private var focusedRecipient: String?
 
     private init() {
         let running = WatchBundleBuild.current()
@@ -112,6 +120,13 @@ final class WatchApprovalCenter: ObservableObject {
 
     func register(deviceToken: Data) async {
         lastDeviceToken = deviceToken
+        // A tap already named a request. Registering every identity first
+        // would hold the one wire and leave the face on Checking. The tap's
+        // refresh registers after that request is fetched. A token this
+        // process already registered recently is skipped by the ledger.
+        if focusedEventId != nil && !hasCompletedRefresh {
+            return
+        }
         await registerStoredToken()
     }
 
@@ -122,9 +137,63 @@ final class WatchApprovalCenter: ObservableObject {
 
     /// Content-free Courier Bridge wake, or an APNs alert that brought the app up.
     func refreshFromWake(_ userInfo: [AnyHashable: Any]) async {
-        let woke = CourierBridgeWake.isContentFreeWake(userInfo) || userInfo["aps"] != nil
+        notePush(userInfo)
+        let woke = CourierBridgeWake.isContentFreeWake(userInfo) || userInfo["aps"] != nil || focusedEventId != nil
         guard woke else { return }
         await refresh()
+    }
+
+    /// A tap on Watchifier's alert, including a cold launch from that tap.
+    /// The named recipient is fetched first. Registration runs after, and
+    /// only for identities the ledger does not already consider fresh.
+    func openFromNotification(_ userInfo: [AnyHashable: Any]) async {
+        notePush(userInfo)
+        await refresh()
+        await registerStoredToken()
+    }
+
+    /// Drop the pushed-request focus so a queue can show its list again.
+    func dismissPushFocus() {
+        focusedEventId = nil
+        focusedRecipient = nil
+    }
+
+    /// Remember a `dpyc` target. A push without one leaves the current focus
+    /// alone: the wake and the tap can arrive as two calls, and only one of
+    /// them has to carry the key. Old servers send no key, and this does nothing.
+    private func notePush(_ userInfo: [AnyHashable: Any]) {
+        guard let target = WatchPushPayload.target(in: userInfo) else { return }
+        focusedRecipient = target.recipient
+        let alreadyShown = items.contains { WatchPushPayload.sameEvent($0.eventId, target.eventId) }
+        if focusedEventId != target.eventId {
+            focusedEventId = target.eventId
+        }
+        if !alreadyShown {
+            assign(\.hasCompletedRefresh, false)
+        }
+    }
+
+    /// The leading identity answered. If it is the pushed request, put that
+    /// row on the face now. This does not mark the refresh complete: the
+    /// rest of the roster is still walking, and an empty answer here is not
+    /// All Clear.
+    func integratePriorityBatch(_ batch: WatchApprovalRoster.Batch, epoch: Int) {
+        guard epoch == decisionEpoch, let focus = focusedEventId else { return }
+        guard batch.events.contains(where: { WatchPushPayload.sameEvent($0.id, focus) }) else { return }
+        let roster = WatchKeyStore.loadRoster()
+        let now = Date()
+        resolved.prune(now: now)
+        let owned = WatchApprovalRoster.merge([batch], hiding: resolved, now: now)
+        let found = classify(owned, identities: roster.identities)
+            .filter { WatchPushPayload.sameEvent($0.eventId, focus) }
+        guard !found.isEmpty else { return }
+        var next = items
+        for item in found where !next.contains(where: { WatchPushPayload.sameEvent($0.eventId, item.eventId) }) {
+            next.append(item)
+        }
+        assign(\.items, next.sorted { $0.expiresAt < $1.expiresAt })
+        assign(\.pairingNeeded, false)
+        assign(\.hasLoadedIdentities, true)
     }
 
     /// Polite poll while Grant Proxy is on screen. The view's `.task` owns
@@ -224,10 +293,18 @@ final class WatchApprovalCenter: ObservableObject {
             showEmpty(roster)
             return
         }
+        let refs = roster.identities.map {
+            WatchIdentityRef(npub: $0.npub, publicKeyHex: $0.publicKeyHex)
+        }
+        let leading = WatchRecipientMatch.npub(matching: focusedRecipient, in: refs)
         let bridges = bridges(for: roster.identities)
         let epoch = decisionEpoch
         let outcome = await traffic.runPending {
-            await WatchApprovalRoster.poll(bridges)
+            await WatchApprovalRoster.poll(bridges, leadingNpub: leading, onBatch: { batch in
+                await MainActor.run {
+                    WatchApprovalCenter.shared.integratePriorityBatch(batch, epoch: epoch)
+                }
+            })
         }
         // Joiners and calls inside the floor must not publish. Publishing
         // the same screen again is what made watchOS resign active and
@@ -239,7 +316,13 @@ final class WatchApprovalCenter: ObservableObject {
             armPollRetry(outcome)
             adopt(roster)
             await applyPoll(report, roster: roster, epoch: epoch)
-        case .suppressed(_), .shared(_):
+        case .suppressed(let retryAfter):
+            if let focus = focusedEventId,
+               !items.contains(where: { WatchPushPayload.sameEvent($0.eventId, focus) }) {
+                schedulePollRetry(after: retryAfter)
+            }
+            armPollRetry(outcome)
+        case .shared(_):
             armPollRetry(outcome)
         }
     }
@@ -293,11 +376,16 @@ final class WatchApprovalCenter: ObservableObject {
                 identity: identity
             )
             let signed = try WatchReplySigner.json(wrap)
-            _ = try await client(for: identity).publish(
-                signedEventJSON: signed,
-                relayURL: item.pinnedRelay,
-                resolveEventId: prepared.resolveEventId
-            )
+            let publisher = client(for: identity)
+            let relay = item.pinnedRelay
+            let resolveId = prepared.resolveEventId
+            _ = try await traffic.runExclusive {
+                try await publisher.publish(
+                    signedEventJSON: signed,
+                    relayURL: relay,
+                    resolveEventId: resolveId
+                )
+            }
             // Restart bumped the epoch and cancelled this task. Drop the
             // result: the publish may already have reached Watchifier, and
             // the next poll is what shows it again.
@@ -516,7 +604,18 @@ final class WatchApprovalCenter: ObservableObject {
             showEmpty(roster)
             return
         }
-        let bridges = bridges(for: roster.identities)
+        let now = Date()
+        let due = Set(WatchRegisterLedger.due(
+            identities: roster.identities.map(\.npub),
+            token: hex,
+            now: now,
+            records: WatchRegisterLedger.load()
+        ))
+        let bridges = bridges(for: roster.identities).filter { due.contains($0.npub) }
+        guard !bridges.isEmpty else {
+            retryRegisterWhenSpacingAllows = false
+            return
+        }
         let relays = cachedRelays()
         let environment = apsEnvironment
         let bundle = bundleId
@@ -533,7 +632,14 @@ final class WatchApprovalCenter: ObservableObject {
         switch outcome {
         case .performed(let report):
             if !report.registeredNpubs.isEmpty {
-                WatchifierPreferences.setRegisteredWatchToken(hex, at: Date())
+                let registeredAt = Date()
+                WatchifierPreferences.setRegisteredWatchToken(hex, at: registeredAt)
+                WatchRegisterLedger.save(WatchRegisterLedger.marking(
+                    report.registeredNpubs,
+                    token: hex,
+                    at: registeredAt,
+                    records: WatchRegisterLedger.load()
+                ))
             }
             guard epoch == decisionEpoch else { return }
             armRegisterRetry(outcome)
@@ -568,6 +674,14 @@ final class WatchApprovalCenter: ObservableObject {
             merged: mergedItems(report, roster: roster)
         ) {
             assign(\.items, next)
+        }
+        if report.batches.count > 0 {
+            assign(\.hasCompletedRefresh, true)
+            if let focus = focusedEventId,
+               !items.contains(where: { WatchPushPayload.sameEvent($0.eventId, focus) }) {
+                focusedEventId = nil
+                focusedRecipient = nil
+            }
         }
         settleOutcome()
         let cancelledOnly = report.failed.isEmpty && report.cancelledCount > 0 && report.batches.isEmpty
@@ -717,6 +831,7 @@ final class WatchApprovalCenter: ObservableObject {
             resolvedEventIds: [],
             identityCount: identityCount,
             hasLoadedIdentities: hasLoadedIdentities,
+            hasCompletedRefresh: hasCompletedRefresh,
             pairingNeeded: pairingNeeded,
             skippedInvalidCount: skippedInvalidCount,
             decisionEpoch: decisionEpoch
@@ -733,6 +848,9 @@ final class WatchApprovalCenter: ObservableObject {
         assign(\.identityCount, cleared.identityCount)
         assign(\.pairingNeeded, cleared.pairingNeeded)
         assign(\.hasLoadedIdentities, cleared.hasLoadedIdentities)
+        assign(\.hasCompletedRefresh, cleared.hasCompletedRefresh)
+        focusedEventId = nil
+        focusedRecipient = nil
     }
 
     private func armPollRetry(_ outcome: WatchCadenceOutcome<WatchApprovalRoster.PollReport>) {
@@ -758,6 +876,8 @@ final class WatchApprovalCenter: ObservableObject {
     }
 
     private func showEmpty(_ roster: WatchKeyStore.Roster) {
+        focusedEventId = nil
+        focusedRecipient = nil
         skippedInvalidCount = roster.skippedInvalidCount
         if roster.skippedInvalidCount > 0 {
             showUnusableKeys()

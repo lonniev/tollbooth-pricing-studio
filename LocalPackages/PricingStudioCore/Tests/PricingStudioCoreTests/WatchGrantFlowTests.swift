@@ -48,6 +48,15 @@ final class WatchGrantFlowTests: XCTestCase {
         XCTAssertEqual(screen(hasLoadedIdentities: false, itemCount: 0), .loading)
         XCTAssertEqual(screen(itemCount: 0, faceNotice: "Open Pricing Studio on iPhone to sync your keys."), .notice)
         XCTAssertEqual(screen(itemCount: 0), .allClear)
+        // Registration can finish before the first pending pass. That is not All Clear.
+        XCTAssertEqual(
+            screen(hasLoadedIdentities: true, hasCompletedRefresh: false, itemCount: 0),
+            .loading
+        )
+        XCTAssertNotEqual(
+            screen(hasLoadedIdentities: true, hasCompletedRefresh: false, itemCount: 0),
+            .allClear
+        )
     }
 
     func testARefreshDuringTheHoldKeepsTheConfirmationOffAllClear() {
@@ -79,6 +88,7 @@ final class WatchGrantFlowTests: XCTestCase {
     private func screen(
         pairingNeeded: Bool = false,
         hasLoadedIdentities: Bool = true,
+        hasCompletedRefresh: Bool? = nil,
         itemCount: Int,
         outcomeNote: String? = nil,
         faceNotice: String? = nil
@@ -86,6 +96,7 @@ final class WatchGrantFlowTests: XCTestCase {
         WatchRootRouting.screen(
             pairingNeeded: pairingNeeded,
             hasLoadedIdentities: hasLoadedIdentities,
+            hasCompletedRefresh: hasCompletedRefresh ?? hasLoadedIdentities,
             itemCount: itemCount,
             outcomeNote: outcomeNote,
             faceNotice: faceNotice

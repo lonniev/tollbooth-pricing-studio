@@ -53,8 +53,23 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
         fetchCompletionHandler completionHandler: @escaping (WKBackgroundFetchResult) -> Void
     ) {
         Task { @MainActor in
-            await WatchApprovalCenter.shared.refreshFromWake(userInfo)
+            await WatchApprovalCenter.shared.openFromNotification(userInfo)
             completionHandler(.newData)
+        }
+    }
+
+    /// A tap, including the tap that launches the app cold. The payload's
+    /// `dpyc` object names the request. A push without it still refreshes.
+    nonisolated func userNotificationCenter(
+        _: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let userInfo = response.notification.request.content.userInfo
+        let completion = SendableCompletion(run: completionHandler)
+        Task { @MainActor in
+            await WatchApprovalCenter.shared.openFromNotification(userInfo)
+            completion.run()
         }
     }
 
@@ -70,6 +85,12 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
         // and it does not approve from a notification action.
         completionHandler([.banner, .list, .sound])
     }
+}
+
+/// Carries the notification-center completion across the main-actor hop.
+/// The center accepts the call from any thread, and it runs exactly once.
+private struct SendableCompletion: @unchecked Sendable {
+    let run: () -> Void
 }
 
 /// Lets launch ask APNs for a device token once. The callback and a second

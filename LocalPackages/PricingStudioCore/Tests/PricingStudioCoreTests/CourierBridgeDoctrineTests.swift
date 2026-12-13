@@ -137,6 +137,12 @@ final class CourierBridgeDoctrineTests: XCTestCase {
             WatchTrafficPolicy.standard.backoffBase,
             CourierBridgeDoctrine.minimumPendingSpacing
         )
+        XCTAssertGreaterThanOrEqual(CourierBridgeDoctrine.rosterRequestSpacing, 0.25)
+        XCTAssertLessThan(
+            CourierBridgeDoctrine.rosterRequestSpacing,
+            CourierBridgeDoctrine.minimumPendingSpacing,
+            "The gap inside a pass is not a second copy of the gap between passes"
+        )
     }
 
     func testRejectMayCompleteLockedAcceptRequiresUnlock() {

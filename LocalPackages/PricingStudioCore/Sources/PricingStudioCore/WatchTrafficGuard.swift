@@ -66,20 +66,24 @@ public enum WatchCadenceOutcome<Value: Sendable>: Sendable {
 
 extension WatchCadenceOutcome: Equatable where Value: Equatable {}
 
-/// Single-flight gate for `GET /pending` and `POST /register`.
+/// Single-flight gate for every Watchifier call.
 ///
 /// The Watch learns that it is active from more than one place: the Grant
-/// Proxy `.task`, `applicationDidBecomeActive`, and a content-free push.
-/// Each one used to start its own poll, and each poll wrote published state,
-/// which on watchOS made the scene resign and become active again. The
-/// in-flight `URLSession` was cancelled and the next poll started at once.
+/// Proxy `.task`, `applicationDidBecomeActive`, and a push. Each one used to
+/// start its own poll, and each poll wrote published state, which on watchOS
+/// made the scene resign and become active again. The in-flight `URLSession`
+/// was cancelled and the next poll started at once.
 ///
-/// Callers share one in-flight task. The task is detached, so cancelling the
-/// caller's SwiftUI task does not cancel the request Watchifier is already
-/// answering. `cancelInFlight` is the explicit stop Restart uses; it does not
-/// clear the spacing clocks or the backoff streaks. A finished call will not
-/// start another until the doctrine gap has elapsed. Registration of the same
-/// device token after a success waits the longer register gap.
+/// `GET /pending` and `POST /register` each still share one in-flight task of
+/// their own kind. They also share one wire with each other and with
+/// `runExclusive` (publish): a register pass and a pending pass do not run
+/// at the same time, and a publish does not join either. The tasks are
+/// detached, so cancelling the caller's SwiftUI task does not cancel the
+/// request Watchifier is already answering. `cancelInFlight` is the explicit
+/// stop Restart uses; it does not clear the spacing clocks or the backoff
+/// streaks. A finished pending call will not start another until the
+/// doctrine gap has elapsed. Registration of the same device token after a
+/// success waits the longer register gap.
 public actor WatchTrafficGuard {
     /// A sleep that returns a hair early must not be treated as a burst,
     /// and it must not be treated as a reason to spin.
@@ -94,6 +98,8 @@ public actor WatchTrafficGuard {
     private var pendingArrivals = 0
 
     private var registerFlight: Task<WatchApprovalRoster.RegistrationReport, Never>?
+    private var exclusiveBusy = false
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     private var lastRegisterFinished: Date?
     private var lastRegisterKey: String?
     private var lastRegisterSucceeded = false
@@ -117,20 +123,27 @@ public actor WatchTrafficGuard {
         _ operation: @escaping @Sendable () async -> WatchApprovalRoster.PollReport
     ) async -> WatchCadenceOutcome<WatchApprovalRoster.PollReport> {
         pendingArrivals += 1
-        if let flight = pendingFlight {
-            let value = await flight.value
-            return .shared(value)
+        while true {
+            if let flight = pendingFlight {
+                let value = await flight.value
+                return .shared(value)
+            }
+            if registerFlight != nil || exclusiveBusy {
+                await waitForIdleWire()
+                continue
+            }
+            let current = now()
+            if let retryAfter = spacingBlocks(policy.minimumPendingInterval, since: lastPendingFinished, at: current) {
+                return .suppressed(retryAfter: retryAfter)
+            }
+            let task = Task.detached { await operation() }
+            pendingFlight = task
+            let value = await task.value
+            pendingFlight = nil
+            lastPendingFinished = now()
+            wakeIdleWaiters()
+            return .performed(value)
         }
-        let current = now()
-        if let retryAfter = spacingBlocks(policy.minimumPendingInterval, since: lastPendingFinished, at: current) {
-            return .suppressed(retryAfter: retryAfter)
-        }
-        let task = Task.detached { await operation() }
-        pendingFlight = task
-        let value = await task.value
-        pendingFlight = nil
-        lastPendingFinished = now()
-        return .performed(value)
     }
 
     /// `POST /register` for one device token, once.
@@ -145,27 +158,52 @@ public actor WatchTrafficGuard {
         _ operation: @escaping @Sendable () async -> WatchApprovalRoster.RegistrationReport
     ) async -> WatchCadenceOutcome<WatchApprovalRoster.RegistrationReport> {
         registerArrivals += 1
-        if let flight = registerFlight {
-            let value = await flight.value
-            return .shared(value)
+        while true {
+            if let flight = registerFlight {
+                let value = await flight.value
+                return .shared(value)
+            }
+            if pendingFlight != nil || exclusiveBusy {
+                await waitForIdleWire()
+                continue
+            }
+            let current = now()
+            if let retryAfter = registerBlock(key: key, at: current) {
+                return .suppressed(retryAfter: retryAfter)
+            }
+            let task = Task.detached { await operation() }
+            registerFlight = task
+            let value = await task.value
+            registerFlight = nil
+            lastRegisterFinished = now()
+            lastRegisterKey = key
+            if !value.registeredNpubs.isEmpty {
+                lastRegisterSucceeded = true
+                registerTransientStreak = 0
+            } else {
+                lastRegisterSucceeded = false
+            }
+            wakeIdleWaiters()
+            return .performed(value)
         }
-        let current = now()
-        if let retryAfter = registerBlock(key: key, at: current) {
-            return .suppressed(retryAfter: retryAfter)
+    }
+
+    /// One Watchifier call that is neither a pending pass nor a register pass.
+    ///
+    /// Publish uses this. It waits until the wire is free, then holds it for
+    /// the duration of `operation`, so it cannot overlap a roster pass.
+    public func runExclusive<T: Sendable>(
+        _ operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        while pendingFlight != nil || registerFlight != nil || exclusiveBusy {
+            await waitForIdleWire()
         }
-        let task = Task.detached { await operation() }
-        registerFlight = task
-        let value = await task.value
-        registerFlight = nil
-        lastRegisterFinished = now()
-        lastRegisterKey = key
-        if !value.registeredNpubs.isEmpty {
-            lastRegisterSucceeded = true
-            registerTransientStreak = 0
-        } else {
-            lastRegisterSucceeded = false
+        exclusiveBusy = true
+        defer {
+            exclusiveBusy = false
+            wakeIdleWaiters()
         }
-        return .performed(value)
+        return try await operation()
     }
 
     /// The wait before another pending try. Nil when the fast retries are
@@ -200,6 +238,24 @@ public actor WatchTrafficGuard {
     public func cancelInFlight() {
         pendingFlight?.cancel()
         registerFlight?.cancel()
+    }
+
+    /// Park until the current pass or exclusive call releases the wire.
+    /// The check and the park are one turn on this actor, so a release that
+    /// happens before we park cannot be missed.
+    private func waitForIdleWire() async {
+        if pendingFlight == nil && registerFlight == nil && !exclusiveBusy { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            idleWaiters.append(continuation)
+        }
+    }
+
+    private func wakeIdleWaiters() {
+        let waiting = idleWaiters
+        idleWaiters.removeAll()
+        for continuation in waiting {
+            continuation.resume()
+        }
     }
 
     func enteredPendingCount() -> Int { pendingArrivals }

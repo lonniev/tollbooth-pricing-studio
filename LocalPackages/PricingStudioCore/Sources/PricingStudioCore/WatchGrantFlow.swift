@@ -20,9 +20,15 @@ public enum WatchRootRouting {
     /// `faceNotice` and `outcomeNote` are the strings already on the center.
     /// An empty notice is treated as none. A pending request wins over a
     /// confirmation: the wrist still has something to decide.
+    ///
+    /// All Clear requires `hasCompletedRefresh`. Identities can be loaded
+    /// (a registration finished) while the first `GET /pending` is still
+    /// out. That used to take the All Clear branch for several seconds
+    /// after a notification tap.
     public static func screen(
         pairingNeeded: Bool,
         hasLoadedIdentities: Bool,
+        hasCompletedRefresh: Bool,
         itemCount: Int,
         outcomeNote: String?,
         faceNotice: String?
@@ -34,10 +40,10 @@ public enum WatchRootRouting {
             return .confirmation
         }
         let notice = faceNotice?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !hasLoadedIdentities && notice.isEmpty && (outcomeNote ?? "").isEmpty {
+        if !notice.isEmpty { return .notice }
+        if !hasCompletedRefresh || !hasLoadedIdentities {
             return .loading
         }
-        if !notice.isEmpty { return .notice }
         return .allClear
     }
 }

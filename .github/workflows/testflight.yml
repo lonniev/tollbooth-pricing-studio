@@ -259,11 +259,11 @@ jobs:
 
           # altool prints "ERROR:" to stdout but can still EXIT 0 — notably the
           # "Failed to determine the Apple ID from Bundle ID" lookup failure
-          # (pending agreement / lapsed membership / transient ASC API). A bare
-          # exit-code check therefore lets a non-delivery pass as green, and the
-          # missing build only surfaces later in TestFlight. Gate on BOTH the
-          # exit code AND the absence of altool's error markers, and retry a few
-          # times to ride out transient App Store Connect hiccups.
+          # (pending agreement / lapsed membership / transient ASC API). It can
+          # also print ERROR lines and then "UPLOAD SUCCEEDED", or a retry can
+          # be "Redundant Binary Upload" for this same build. scripts/altool_upload.py
+          # is what decides. Retry a few times to ride out transient App Store
+          # Connect hiccups. A genuine failure still fails the step.
           attempts=3
           delay=30
           for n in $(seq 1 "$attempts"); do
@@ -279,11 +279,16 @@ jobs:
             printf '%s\n' "$out"
             echo "::endgroup::"
 
-            # Success = altool exited 0 AND emitted none of its error markers.
-            # (We deliberately do not require a specific success string, whose
-            # wording changes across Xcode versions and could false-fail.)
-            if [ "$code" -eq 0 ] \
-               && ! printf '%s' "$out" | grep -qiE 'ERROR:|Failed to determine the Apple ID|product-errors'; then
+            # scripts/altool_upload.py is the only copy of this decision.
+            # UPLOAD SUCCEEDED counts even when earlier lines say ERROR
+            # (run 49163855874 printed HTTP 500, then succeeded). A retry
+            # that is Redundant Binary Upload for this same build number
+            # counts too, so the catalog step below still runs.
+            printf '%s\n' "$out" > "$RUNNER_TEMP/altool-out.txt"
+            if python3 scripts/altool_upload.py check \
+                 --build "${{ steps.version.outputs.build }}" \
+                 --exit-code "$code" \
+                 --log "$RUNNER_TEMP/altool-out.txt"; then
               echo "✅ Build delivered to App Store Connect."
               exit 0
             fi

@@ -28,14 +28,15 @@ final class WatchApprovalRosterTests: XCTestCase {
             deviceToken: token,
             environment: .production,
             bundleId: bundleId,
-            relays: [relay]
+            relays: [relay],
+            spacing: 0
         )
         XCTAssertEqual(registered.registeredNpubs, [firstNpub, patronNpub])
         XCTAssertTrue(registered.failed.isEmpty)
         XCTAssertEqual(try authorization(firstTransport, path: "/register"), "Nostr \(firstNpub)")
         XCTAssertEqual(try authorization(patronTransport, path: "/register"), "Nostr \(patronNpub)")
 
-        let report = await WatchApprovalRoster.poll([first, patron])
+        let report = await WatchApprovalRoster.poll([first, patron], spacing: 0)
         XCTAssertTrue(report.failed.isEmpty)
         XCTAssertEqual(report.batches.map(\.ownerNpub), [firstNpub, patronNpub])
         let merged = WatchApprovalRoster.merge(report.batches, hiding: WatchResolvedEvents(), now: now)
@@ -142,7 +143,8 @@ final class WatchApprovalRosterTests: XCTestCase {
             deviceToken: token,
             environment: .sandbox,
             bundleId: bundleId,
-            relays: []
+            relays: [],
+            spacing: 0
         )
         XCTAssertEqual(registered.registeredNpubs, [patronNpub])
         XCTAssertEqual(registered.failed.map(\.npub), [firstNpub])
@@ -150,7 +152,7 @@ final class WatchApprovalRosterTests: XCTestCase {
         XCTAssertEqual(down.registerCount, 1)
         XCTAssertEqual(ok.registerCount, 1)
 
-        let report = await WatchApprovalRoster.poll([down, ok])
+        let report = await WatchApprovalRoster.poll([down, ok], spacing: 0)
         XCTAssertEqual(report.failed.map(\.npub), [firstNpub])
         XCTAssertEqual(report.batches.map(\.ownerNpub), [patronNpub])
         XCTAssertEqual(report.batches.first?.events.map(\.id), ["from-patron"])
@@ -163,7 +165,7 @@ final class WatchApprovalRosterTests: XCTestCase {
         let ok = FakeBridge(npub: patronNpub)
         ok.pending = [wrap(id: "from-patron")]
 
-        let report = await WatchApprovalRoster.poll([cancelled, ok])
+        let report = await WatchApprovalRoster.poll([cancelled, ok], spacing: 0)
         XCTAssertTrue(report.failed.isEmpty, "cancellation must not be a failure the face can show")
         XCTAssertEqual(report.cancelledCount, 1)
         XCTAssertEqual(report.batches.map(\.ownerNpub), [patronNpub])
@@ -185,7 +187,7 @@ final class WatchApprovalRosterTests: XCTestCase {
     func testCancellationErrorIsNotAFailure() async {
         let cancelled = FakeBridge(npub: firstNpub)
         cancelled.fetchError = CancellationError()
-        let report = await WatchApprovalRoster.poll([cancelled])
+        let report = await WatchApprovalRoster.poll([cancelled], spacing: 0)
         XCTAssertTrue(report.failed.isEmpty)
         XCTAssertEqual(report.cancelledCount, 1)
         XCTAssertTrue(report.batches.isEmpty)
@@ -204,7 +206,8 @@ final class WatchApprovalRosterTests: XCTestCase {
             deviceToken: token,
             environment: .production,
             bundleId: bundleId,
-            relays: []
+            relays: [],
+            spacing: 0
         )
         XCTAssertEqual(report.registeredNpubs, [patronNpub])
         XCTAssertTrue(report.failed.isEmpty)
@@ -220,7 +223,7 @@ final class WatchApprovalRosterTests: XCTestCase {
         )
         let ok = FakeBridge(npub: patronNpub)
         ok.pending = [wrap(id: "from-patron")]
-        let report = await WatchApprovalRoster.poll([down, ok])
+        let report = await WatchApprovalRoster.poll([down, ok], spacing: 0)
         XCTAssertEqual(report.failed.map(\.kind), [.transient])
         XCTAssertEqual(report.failed.map(\.npub), [firstNpub])
         XCTAssertEqual(report.batches.map(\.ownerNpub), [patronNpub])

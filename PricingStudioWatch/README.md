@@ -11,8 +11,8 @@ The Watch holds its own APNs token. watchOS TN3135 blocks a raw relay
 WebSocket, so ciphertext moves over HTTPS through
 [tollbooth-watchifier](https://github.com/lonniev/tollbooth-watchifier):
 
-1. Register the APNs token (`POST /register`) with a NIP-98 header signed by the Patron key.
-2. On a content-free push, or when the app is open, `GET /pending`.
+1. Register the APNs token (`POST /register`) with a NIP-98 header signed by the Patron key. A token and identity that succeeded in the last day are not posted again.
+2. On a push, or when the app is open, `GET /pending`. A push that carries `dpyc` (`eventId`, `recipient`) fetches that recipient first and opens that request. The face says it is checking until that refresh finishes. All Clear is only a completed refresh that found nothing.
 3. Decrypt the kind-1059 wrap on the Watch, classify with `ProofApprovalService`, and check #243 provenance.
 4. Sign the NIP-59 reply on the Watch and `POST /publish`.
 

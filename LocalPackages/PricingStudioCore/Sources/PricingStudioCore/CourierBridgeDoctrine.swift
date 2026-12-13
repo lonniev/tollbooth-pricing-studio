@@ -131,6 +131,19 @@ public enum CourierBridgeDoctrine: Sendable {
     /// Strictly longer than `minimumPendingSpacing`.
     public static let foregroundPendingSpacing: TimeInterval = 20
 
+    /// Seconds between Watchifier calls inside one roster pass.
+    ///
+    /// 250 ms is the shortest gap that still separates back-to-back calls
+    /// on the watch radio. Build 346's log had register and pending on the
+    /// wire together, and one call in that pass stalled for 19.9 s. Nothing
+    /// in the client sleeps for ~20 s inside a pass. The 20 s figure above
+    /// is only the gap between passes. One call at a time plus this gap is
+    /// what keeps the next identity off a wire that is already busy. The
+    /// pushed recipient is first, so the decision does not wait out the
+    /// rest of the pass. A full roster of ~28 identities adds about 7 s of
+    /// pacing after that first call.
+    public static let rosterRequestSpacing: TimeInterval = 0.25
+
     /// Optional outer tag on a kind-1059 approval wrap. The rumor stays
     /// encrypted; the tag only lets a bridge select approval wraps. Operators
     /// may omit it. Absence is not a reason to drop a wrap.

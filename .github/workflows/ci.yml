@@ -159,3 +159,6 @@ jobs:
 
       - name: PricingStudioCore unit tests (host-free)
         run: swift test --package-path LocalPackages/PricingStudioCore
+
+      - name: altool upload success detection
+        run: python3 scripts/altool_upload.py self-test
