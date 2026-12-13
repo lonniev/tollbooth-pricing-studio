@@ -39,6 +39,11 @@ struct WatchApprovalItem: Identifiable, Equatable {
 /// Every Keychain identity is registered and polled. A request for a Patron
 /// key that is not the first identity still reaches the wrist, and the approve
 /// tap signs with that same key.
+///
+/// Foreground refresh, a push wake, and device-token registration all go
+/// through `WatchTrafficGuard`. Overlapping calls share one in-flight request.
+/// The guard detaches that request, so a SwiftUI `.task` restart cancels the
+/// view's task and not the `URLSession` call Watchifier is already answering.
 @MainActor
 final class WatchApprovalCenter: ObservableObject {
     static let shared = WatchApprovalCenter()
@@ -69,36 +74,19 @@ final class WatchApprovalCenter: ObservableObject {
     /// Bumped when the wrist grants, declines, or a submit fails, so a
     /// `GET /pending` that was already in flight cannot overwrite that note.
     private var decisionEpoch = 0
+    private let traffic = WatchTrafficGuard()
+    /// Bumped when a new foreground loop starts. A restarted `.task` must
+    /// not leave the previous loop polling beside it.
+    private var foregroundGeneration = 0
+    private var pollRetryTask: Task<Void, Never>?
+    private var registerRetryTask: Task<Void, Never>?
+    private var lastDeviceToken: Data?
 
     private init() {}
 
     func register(deviceToken: Data) async {
-        let hex = CourierBridgeWake.hexEncodeDeviceToken(deviceToken)
-        let roster = WatchKeyStore.loadRoster()
-        adopt(roster)
-        guard !roster.identities.isEmpty else {
-            if roster.skippedInvalidCount > 0 {
-                showUnusableKeys()
-            } else {
-                showPairing()
-            }
-            return
-        }
-        pairingNeeded = false
-        let epoch = decisionEpoch
-        let report = await WatchApprovalRoster.registerAll(
-            bridges(for: roster.identities),
-            deviceToken: hex,
-            environment: apsEnvironment,
-            bundleId: bundleId,
-            relays: cachedRelays()
-        )
-        if !report.registeredNpubs.isEmpty {
-            WatchifierPreferences.setRegisteredWatchToken(hex, at: Date())
-        }
-        // A tap that landed while registration was in flight keeps its note.
-        guard epoch == decisionEpoch else { return }
-        present(report.failed.map(\.message))
+        lastDeviceToken = deviceToken
+        await registerStoredToken()
     }
 
     func noteRegistrationFailure(_ message: String) {
@@ -113,38 +101,38 @@ final class WatchApprovalCenter: ObservableObject {
         await refresh()
     }
 
+    /// Polite poll while Grant Proxy is on screen. The view's `.task` owns
+    /// this loop. Wakes and `applicationDidBecomeActive` call `refresh()`
+    /// once; the guard drops them when this loop already polled.
+    func maintainWhileActive() async {
+        foregroundGeneration += 1
+        let generation = foregroundGeneration
+        await refresh()
+        let spacing = WatchTrafficPolicy.standard.foregroundInterval
+        while !Task.isCancelled, generation == foregroundGeneration {
+            try? await Task.sleep(for: .seconds(spacing))
+            if Task.isCancelled || generation != foregroundGeneration { return }
+            await refresh()
+        }
+    }
+
     func refresh() async {
         let roster = WatchKeyStore.loadRoster()
-        adopt(roster)
         guard !roster.identities.isEmpty else {
-            if roster.skippedInvalidCount > 0 {
-                showUnusableKeys()
-            } else {
-                showPairing()
-            }
+            showEmpty(roster)
             return
         }
-        pairingNeeded = false
+        let bridges = bridges(for: roster.identities)
         let epoch = decisionEpoch
-        let report = await WatchApprovalRoster.poll(bridges(for: roster.identities))
-        guard !report.batches.isEmpty else {
-            // A decision landed while this refresh was in flight. Keep its note.
-            guard epoch == decisionEpoch else { return }
-            settleOutcome()
-            present(report.failed.map(\.message))
-            return
+        let outcome = await traffic.runPending {
+            await WatchApprovalRoster.poll(bridges)
         }
-        let now = Date()
-        resolved.prune(now: now)
-        // Merge after the fetches return so a grant that finished while
-        // they were in flight is already in `resolved` and cannot come back.
-        let owned = WatchApprovalRoster.merge(report.batches, hiding: resolved, now: now)
-        let next = classify(owned, identities: roster.identities)
-            .filter { !resolved.contains($0.eventId, now: now) }
-        items = next
-        guard epoch == decisionEpoch else { return }
-        settleOutcome(now: now)
-        present(report.failed.map(\.message))
+        // Joiners and calls inside the floor must not publish. Publishing
+        // the same screen again is what made watchOS resign active and
+        // start the next poll.
+        guard case .performed(let report) = outcome else { return }
+        adopt(roster)
+        await applyPoll(report, roster: roster, epoch: epoch)
     }
 
     @discardableResult
@@ -397,21 +385,221 @@ final class WatchApprovalCenter: ObservableObject {
         UserDefaults.standard.set(relays, forKey: Self.relayKey)
     }
 
+    private func registerStoredToken() async {
+        guard let deviceToken = lastDeviceToken else { return }
+        let hex = CourierBridgeWake.hexEncodeDeviceToken(deviceToken)
+        let roster = WatchKeyStore.loadRoster()
+        guard !roster.identities.isEmpty else {
+            showEmpty(roster)
+            return
+        }
+        let bridges = bridges(for: roster.identities)
+        let relays = cachedRelays()
+        let environment = apsEnvironment
+        let bundle = bundleId
+        let epoch = decisionEpoch
+        let outcome = await traffic.runRegister(key: hex) {
+            await WatchApprovalRoster.registerAll(
+                bridges,
+                deviceToken: hex,
+                environment: environment,
+                bundleId: bundle,
+                relays: relays
+            )
+        }
+        guard case .performed(let report) = outcome else { return }
+        if !report.registeredNpubs.isEmpty {
+            WatchifierPreferences.setRegisteredWatchToken(hex, at: Date())
+        }
+        adopt(roster)
+        await applyRegistration(report, epoch: epoch)
+    }
+
+    /// Merge a poll the guard actually ran. A key that succeeded keeps its
+    /// events. A key that was cancelled does not erase them and does not
+    /// write the outage sentence. A transport failure writes that sentence
+    /// only when every key failed and nothing is loaded.
+    private func applyPoll(
+        _ report: WatchApprovalRoster.PollReport,
+        roster: WatchKeyStore.Roster,
+        epoch: Int
+    ) async {
+        assign(\.pairingNeeded, false)
+        if let next = WatchPollPresentation.replacementItems(
+            successfulKeyCount: report.batches.count,
+            merged: mergedItems(report, roster: roster)
+        ) {
+            assign(\.items, next)
+        }
+        let faults = report.failed.map(\.fault)
+        let follow = WatchPollPresentation.followUp(
+            successfulKeyCount: report.batches.count,
+            failed: faults,
+            cancelledCount: report.cancelledCount
+        )
+        if epoch == decisionEpoch {
+            settleOutcome()
+            let cancelledOnly = report.failed.isEmpty && report.cancelledCount > 0 && report.batches.isEmpty
+            if cancelledOnly {
+                // Stay on the spinner when the wrist has not heard from the
+                // bridge yet. All Clear would be a lie, and the outage
+                // sentence would be one too: this poll was cancelled.
+                if items.isEmpty && faceNotice == nil {
+                    assign(\.hasLoadedIdentities, false)
+                }
+            } else {
+                recordDiagnostics(report.failed)
+                apply(WatchPollPresentation.faceUpdate(
+                    failed: faults,
+                    successfulKeyCount: report.batches.count,
+                    loadedItemCount: items.count
+                ))
+            }
+        }
+        await schedule(follow, poll: true)
+    }
+
+    /// Events from keys that answered. A key that failed or was cancelled
+    /// contributes nothing, so it cannot wipe the other key's grant. The
+    /// caller drops this array when no key answered.
+    private func mergedItems(
+        _ report: WatchApprovalRoster.PollReport,
+        roster: WatchKeyStore.Roster
+    ) -> [WatchApprovalItem] {
+        guard !report.batches.isEmpty else { return [] }
+        let now = Date()
+        resolved.prune(now: now)
+        // Merge after the fetches return so a grant that finished while
+        // they were in flight is already in `resolved` and cannot come back.
+        let owned = WatchApprovalRoster.merge(report.batches, hiding: resolved, now: now)
+        return classify(owned, identities: roster.identities)
+            .filter { !resolved.contains($0.eventId, now: now) }
+    }
+
+    /// Registration does not own the outage sentence. A blip posting the
+    /// token must not cover a grant the poll already loaded. The poll is
+    /// what says Grant Proxy could not be reached, and what clears it.
+    private func applyRegistration(
+        _ report: WatchApprovalRoster.RegistrationReport,
+        epoch: Int
+    ) async {
+        assign(\.pairingNeeded, false)
+        let faults = report.failed.map(\.fault)
+        let follow = WatchPollPresentation.followUp(
+            successfulKeyCount: report.registeredNpubs.count,
+            failed: faults,
+            cancelledCount: report.cancelledCount
+        )
+        if epoch == decisionEpoch {
+            let cancelledOnly = report.failed.isEmpty
+                && report.cancelledCount > 0
+                && report.registeredNpubs.isEmpty
+            if !cancelledOnly {
+                recordDiagnostics(report.failed)
+                apply(registrationFace(report))
+            }
+        }
+        await schedule(follow, poll: false)
+    }
+
+    private func registrationFace(
+        _ report: WatchApprovalRoster.RegistrationReport
+    ) -> WatchFaceUpdate {
+        let faults = report.failed.map(\.fault)
+        if faults.isEmpty {
+            return report.registeredNpubs.isEmpty ? .unchanged : .clear
+        }
+        let transientOnly = faults.allSatisfy { $0.kind == .transient }
+        if transientOnly && report.registeredNpubs.isEmpty {
+            return .unchanged
+        }
+        return WatchPollPresentation.faceUpdate(
+            failed: faults,
+            successfulKeyCount: report.registeredNpubs.count,
+            loadedItemCount: items.count
+        )
+    }
+
+    private func schedule(_ follow: WatchFollowUp, poll: Bool) async {
+        switch follow {
+        case .recovered, .terminal:
+            if poll {
+                await traffic.resetPendingBackoff()
+                cancelPollRetry()
+            } else {
+                await traffic.resetRegisterBackoff()
+                cancelRegisterRetry()
+            }
+        case .retryTransport:
+            if poll {
+                if let delay = await traffic.notePendingTransportFailure() {
+                    schedulePollRetry(after: delay)
+                } else {
+                    cancelPollRetry()
+                }
+            } else if let delay = await traffic.noteRegisterTransportFailure() {
+                scheduleRegisterRetry(after: delay)
+            } else {
+                cancelRegisterRetry()
+            }
+        }
+    }
+
+    private func schedulePollRetry(after delay: TimeInterval) {
+        let previous = pollRetryTask
+        let task = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            await self.refresh()
+        }
+        pollRetryTask = task
+        previous?.cancel()
+    }
+
+    private func scheduleRegisterRetry(after delay: TimeInterval) {
+        let previous = registerRetryTask
+        let task = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            await self.registerStoredToken()
+        }
+        registerRetryTask = task
+        previous?.cancel()
+    }
+
+    private func cancelPollRetry() {
+        pollRetryTask?.cancel()
+        pollRetryTask = nil
+    }
+
+    private func cancelRegisterRetry() {
+        registerRetryTask?.cancel()
+        registerRetryTask = nil
+    }
+
+    private func showEmpty(_ roster: WatchKeyStore.Roster) {
+        skippedInvalidCount = roster.skippedInvalidCount
+        if roster.skippedInvalidCount > 0 {
+            showUnusableKeys()
+        } else {
+            showPairing()
+        }
+    }
+
     private func adopt(_ roster: WatchKeyStore.Roster) {
-        hasLoadedIdentities = true
-        identityCount = roster.identities.count
+        assign(\.hasLoadedIdentities, true)
+        assign(\.identityCount, roster.identities.count)
         skippedInvalidCount = roster.skippedInvalidCount
     }
 
-    /// Raw failure strings go to `watchifier.lastError`. The face gets a plain sentence.
-    /// A skipped key is logged and stored there too, and does not change the face
-    /// while another identity is connected.
-    private func present(_ failures: [String]) {
-        let raws = failures.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    /// Raw failure strings go to `watchifier.lastError`. They do not choose
+    /// the sentence: `WatchPollPresentation` does, so one key's blip cannot
+    /// overwrite a grant another key already produced.
+    private func recordDiagnostics(_ failures: [WatchApprovalRoster.IdentityFailure]) {
+        let raws = failures.map { $0.message.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         let skippedNote = PatronIdentityFilter.diagnosticNote(skippedInvalidCount: skippedInvalidCount)
         logSkippedKeys(skippedNote)
         if raws.isEmpty {
-            faceNotice = nil
             WatchifierPreferences.setLastError(skippedNote)
             return
         }
@@ -420,29 +608,63 @@ final class WatchApprovalCenter: ObservableObject {
             diagnostic = skippedNote + "\n" + diagnostic
         }
         WatchifierPreferences.setLastError(diagnostic)
-        faceNotice = WatchAllowAccessFace.message(forTechnical: raws)
+    }
+
+    private func apply(_ update: WatchFaceUpdate) {
+        switch update {
+        case .unchanged:
+            break
+        case .clear:
+            assign(\.faceNotice, nil as String?)
+        case .show(let text):
+            assign(\.faceNotice, text as String?)
+        }
     }
 
     private func showUnusableKeys() {
-        pairingNeeded = false
-        items = []
-        identityCount = 0
+        if !pairingNeeded,
+           items.isEmpty,
+           identityCount == 0,
+           faceNotice == WatchAllowAccessFace.syncKeysOnPhone,
+           hasLoadedIdentities {
+            let note = PatronIdentityFilter.diagnosticNote(skippedInvalidCount: skippedInvalidCount)
+            logSkippedKeys(note)
+            WatchifierPreferences.setLastError(note)
+            return
+        }
+        assign(\.pairingNeeded, false)
+        assign(\.items, [] as [WatchApprovalItem])
+        assign(\.identityCount, 0)
         clearOutcome()
-        faceNotice = WatchAllowAccessFace.syncKeysOnPhone
-        hasLoadedIdentities = true
+        assign(\.faceNotice, WatchAllowAccessFace.syncKeysOnPhone as String?)
+        assign(\.hasLoadedIdentities, true)
         let note = PatronIdentityFilter.diagnosticNote(skippedInvalidCount: skippedInvalidCount)
         logSkippedKeys(note)
         WatchifierPreferences.setLastError(note)
     }
 
     private func showPairing() {
-        pairingNeeded = true
-        items = []
-        identityCount = 0
-        faceNotice = nil
+        if pairingNeeded, items.isEmpty, identityCount == 0, faceNotice == nil, hasLoadedIdentities {
+            return
+        }
+        assign(\.pairingNeeded, true)
+        assign(\.items, [] as [WatchApprovalItem])
+        assign(\.identityCount, 0)
+        assign(\.faceNotice, nil as String?)
         clearOutcome()
-        hasLoadedIdentities = true
+        assign(\.hasLoadedIdentities, true)
         WatchifierPreferences.setLastError(Self.pairingMessage)
+    }
+
+    /// Skip the `@Published` setter when the value is unchanged. The setter
+    /// fires even then, and on watchOS that rebuilds the scene, cancels the
+    /// in-flight poll, and starts another.
+    private func assign<T: Equatable>(
+        _ keyPath: ReferenceWritableKeyPath<WatchApprovalCenter, T>,
+        _ value: T
+    ) {
+        guard self[keyPath: keyPath] != value else { return }
+        self[keyPath: keyPath] = value
     }
 
     /// Count only. The note never includes an npub or an nsec.
@@ -458,8 +680,8 @@ final class WatchApprovalCenter: ObservableObject {
         let now = Date()
         let hold = WatchOutcomeHold(text: text, now: now)
         outcomeHold = hold
-        outcomeNote = text
-        faceNotice = nil
+        assign(\.outcomeNote, text as String?)
+        assign(\.faceNotice, nil as String?)
         let epoch = decisionEpoch
         Task { @MainActor in
             while epoch == decisionEpoch, !Task.isCancelled {
@@ -478,28 +700,33 @@ final class WatchApprovalCenter: ObservableObject {
     private func clearOutcome() {
         decisionEpoch += 1
         outcomeHold = nil
-        outcomeNote = nil
+        assign(\.outcomeNote, nil as String?)
     }
 
     /// Leave a confirmation that has not finished its hold. Clear it once
     /// `until` has passed so All Clear can show.
     private func settleOutcome(now: Date = Date()) {
-        outcomeNote = WatchOutcomeHold.retainedNote(outcomeHold, now: now)
-        if outcomeNote == nil {
+        let retained = WatchOutcomeHold.retainedNote(outcomeHold, now: now)
+        if retained == nil {
             outcomeHold = nil
         }
+        assign(\.outcomeNote, retained)
     }
 
     private func record(_ error: Error) {
-        let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        let skippedNote = PatronIdentityFilter.diagnosticNote(skippedInvalidCount: skippedInvalidCount)
-        logSkippedKeys(skippedNote)
-        if let skippedNote {
-            WatchifierPreferences.setLastError(skippedNote + "\n" + message)
-        } else {
-            WatchifierPreferences.setLastError(message)
+        // A publish cancelled because the view went away is not an outage.
+        guard case .cancelled = WatchWireFault.classify(error) else {
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            let skippedNote = PatronIdentityFilter.diagnosticNote(skippedInvalidCount: skippedInvalidCount)
+            logSkippedKeys(skippedNote)
+            if let skippedNote {
+                WatchifierPreferences.setLastError(skippedNote + "\n" + message)
+            } else {
+                WatchifierPreferences.setLastError(message)
+            }
+            clearOutcome()
+            assign(\.faceNotice, WatchAllowAccessFace.message(forTechnical: message) as String?)
+            return
         }
-        clearOutcome()
-        faceNotice = WatchAllowAccessFace.message(forTechnical: message)
     }
 }

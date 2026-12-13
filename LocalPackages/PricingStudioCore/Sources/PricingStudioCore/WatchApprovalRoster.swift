@@ -152,20 +152,29 @@ public enum WatchApprovalRoster {
     public struct IdentityFailure: Equatable, Sendable {
         public let npub: String
         public let message: String
+        public let kind: WatchKeyFault.Kind
 
-        public init(npub: String, message: String) {
+        public init(npub: String, message: String, kind: WatchKeyFault.Kind = .terminal) {
             self.npub = npub
             self.message = message
+            self.kind = kind
+        }
+
+        public var fault: WatchKeyFault {
+            WatchKeyFault(message: message, kind: kind)
         }
     }
 
     public struct RegistrationReport: Equatable, Sendable {
         public let registeredNpubs: [String]
         public let failed: [IdentityFailure]
+        /// Keys whose call was cancelled. Not failures, and not on the face.
+        public let cancelledCount: Int
 
-        public init(registeredNpubs: [String], failed: [IdentityFailure]) {
+        public init(registeredNpubs: [String], failed: [IdentityFailure], cancelledCount: Int = 0) {
             self.registeredNpubs = registeredNpubs
             self.failed = failed
+            self.cancelledCount = cancelledCount
         }
     }
 
@@ -175,10 +184,13 @@ public enum WatchApprovalRoster {
         /// landed during the fetches is visible.
         public let batches: [Batch]
         public let failed: [IdentityFailure]
+        /// Keys whose call was cancelled. Not failures, and not on the face.
+        public let cancelledCount: Int
 
-        public init(batches: [Batch], failed: [IdentityFailure]) {
+        public init(batches: [Batch], failed: [IdentityFailure], cancelledCount: Int = 0) {
             self.batches = batches
             self.failed = failed
+            self.cancelledCount = cancelledCount
         }
     }
 
@@ -212,6 +224,8 @@ public enum WatchApprovalRoster {
     }
 
     /// `POST /register` for every bridge. One failure does not skip the rest.
+    /// A cancelled call is not a failure: the next attempt may still register
+    /// the other keys, and the face does not treat it as an outage.
     public static func registerAll<Bridge: WatchIdentityBridge>(
         _ bridges: [Bridge],
         deviceToken: String,
@@ -221,6 +235,7 @@ public enum WatchApprovalRoster {
     ) async -> RegistrationReport {
         var registered: [String] = []
         var failed: [IdentityFailure] = []
+        var cancelled = 0
         for bridge in bridges {
             do {
                 try await bridge.register(
@@ -231,27 +246,44 @@ public enum WatchApprovalRoster {
                 )
                 registered.append(bridge.npub)
             } catch {
-                failed.append(IdentityFailure(npub: bridge.npub, message: error.localizedDescription))
+                switch WatchWireFault.classify(error) {
+                case .cancelled:
+                    cancelled += 1
+                case .transient(let message):
+                    failed.append(IdentityFailure(npub: bridge.npub, message: message, kind: .transient))
+                case .terminal(let message):
+                    failed.append(IdentityFailure(npub: bridge.npub, message: message, kind: .terminal))
+                }
             }
         }
-        return RegistrationReport(registeredNpubs: registered, failed: failed)
+        return RegistrationReport(registeredNpubs: registered, failed: failed, cancelledCount: cancelled)
     }
 
     /// `GET /pending` for every bridge. One failure does not skip the rest.
+    /// A cancelled call is counted apart from `failed`, so it cannot become
+    /// the outage sentence.
     public static func poll<Bridge: WatchIdentityBridge>(
         _ bridges: [Bridge]
     ) async -> PollReport {
         var batches: [Batch] = []
         var failed: [IdentityFailure] = []
+        var cancelled = 0
         for bridge in bridges {
             do {
                 let events = try await bridge.fetchPending()
                 batches.append(Batch(ownerNpub: bridge.npub, events: events))
             } catch {
-                failed.append(IdentityFailure(npub: bridge.npub, message: error.localizedDescription))
+                switch WatchWireFault.classify(error) {
+                case .cancelled:
+                    cancelled += 1
+                case .transient(let message):
+                    failed.append(IdentityFailure(npub: bridge.npub, message: message, kind: .transient))
+                case .terminal(let message):
+                    failed.append(IdentityFailure(npub: bridge.npub, message: message, kind: .terminal))
+                }
             }
         }
-        return PollReport(batches: batches, failed: failed)
+        return PollReport(batches: batches, failed: failed, cancelledCount: cancelled)
     }
 
     /// Merge pending lists. The first bridge that returned an event id owns it.

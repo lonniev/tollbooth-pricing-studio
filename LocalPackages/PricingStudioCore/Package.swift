@@ -7,7 +7,8 @@ import PackageDescription
 // (ProofApprovalService), proof provenance, notification prefs (including Approvals
 // Only and Approvals-on-Watch banner suppression), the Watchifier HTTPS client
 // (WatchifierClient), multi-identity Watch registration and pending merge
-// (WatchApprovalRoster), screening mismatched npub/nsec pairs
+// (WatchApprovalRoster), the Watch poll/register cadence that keeps the
+// wrist from hammering Watchifier (WatchTrafficGuard), screening mismatched npub/nsec pairs
 // (PatronIdentityFilter), Watch face copy (WatchAllowAccessFace), Grant Proxy
 // routing and the confirmation hold (WatchRootRouting, WatchOutcomeHold), the
 // Courier Bridge wake doctrine

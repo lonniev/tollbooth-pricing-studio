@@ -7,6 +7,11 @@ import WatchKit
 /// WatchConnectivity session. The wrist does not approve from a
 /// notification action.
 final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCenterDelegate {
+    /// `applicationDidFinishLaunching` and the authorization callback must
+    /// not each call `registerForRemoteNotifications`. A scene rebuild was
+    /// enough to deliver the token again and `POST /register` for every key.
+    private let remoteToken = RemoteTokenRequest()
+
     func applicationDidFinishLaunching() {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
@@ -15,12 +20,17 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
         // "Approve · 2 hours" / "Reject") is not registered here. Clearing
         // categories drops those actions on upgrade, so a tap opens this app.
         center.setNotificationCategories(Set<UNNotificationCategory>())
+        let tokenGate = remoteToken
+        guard tokenGate.claimAuthorizationRequest() else { return }
         center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
+            guard tokenGate.claimRemoteRegistration() else { return }
             WKApplication.shared().registerForRemoteNotifications()
         }
     }
 
     func applicationDidBecomeActive() {
+        // One-shot. The open face already polls on its own cadence, and
+        // `refresh()` shares that in-flight call instead of starting another.
         Task { @MainActor in
             await WatchApprovalCenter.shared.refresh()
         }
@@ -59,5 +69,29 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
         // is already open. This app does not post a second local notification,
         // and it does not approve from a notification action.
         completionHandler([.banner, .list, .sound])
+    }
+}
+
+/// Lets launch ask APNs for a device token once. The callback and a second
+/// `applicationDidFinishLaunching` both lose the race after the first claim.
+private final class RemoteTokenRequest: @unchecked Sendable {
+    private let lock = NSLock()
+    private var didRequestAuthorization = false
+    private var didRegisterForRemoteNotifications = false
+
+    func claimAuthorizationRequest() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if didRequestAuthorization { return false }
+        didRequestAuthorization = true
+        return true
+    }
+
+    func claimRemoteRegistration() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if didRegisterForRemoteNotifications { return false }
+        didRegisterForRemoteNotifications = true
+        return true
     }
 }

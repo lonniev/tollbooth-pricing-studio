@@ -167,6 +167,50 @@ final class WatchifierClientTests: XCTestCase {
         }
     }
 
+    func testCancelledURLSessionIsNotATransportFailure() async {
+        let transport = MockWatchifierTransport(status: 200, body: Data())
+        transport.thrown = URLError(.cancelled)
+        do {
+            _ = try await makeClient(transport).fetchPending()
+            XCTFail("expected cancellation")
+        } catch let error as WatchifierClientError {
+            XCTAssertEqual(error, .cancelled)
+            XCTAssertFalse((error.errorDescription ?? "").contains("offline"))
+            XCTAssertFalse((error.errorDescription ?? "").contains("connection"))
+        } catch {
+            XCTFail("expected WatchifierClientError.cancelled, got \(error)")
+        }
+    }
+
+    func testCancellationErrorIsNotATransportFailure() async {
+        let transport = MockWatchifierTransport(status: 200, body: Data())
+        transport.thrown = CancellationError()
+        do {
+            _ = try await makeClient(transport).fetchPending()
+            XCTFail("expected cancellation")
+        } catch let error as WatchifierClientError {
+            XCTAssertEqual(error, .cancelled)
+        } catch {
+            XCTFail("expected WatchifierClientError.cancelled, got \(error)")
+        }
+    }
+
+    func testTimedOutURLSessionStaysATransportFailure() async {
+        let transport = MockWatchifierTransport(status: 200, body: Data())
+        transport.thrown = URLError(.timedOut)
+        do {
+            _ = try await makeClient(transport).fetchPending()
+            XCTFail("expected transport failure")
+        } catch let error as WatchifierClientError {
+            guard case .transport = error else {
+                return XCTFail("expected transport, got \(error)")
+            }
+            XCTAssertEqual(WatchWireFault.classify(error), .transient(error.errorDescription ?? ""))
+        } catch {
+            XCTFail("expected WatchifierClientError.transport, got \(error)")
+        }
+    }
+
     func testSignerFailureIsReportedWithoutSending() async throws {
         let transport = MockWatchifierTransport(status: 200, body: Data())
         let client = WatchifierClient(baseURL: base, transport: transport) { _ in
@@ -222,6 +266,7 @@ private enum TestSignerError: Error, LocalizedError, Sendable {
 private final class MockWatchifierTransport: WatchifierHTTPTransport, @unchecked Sendable {
     private let status: Int
     private let body: Data
+    var thrown: Error?
     private(set) var requests: [URLRequest] = []
 
     init(status: Int, body: Data) {
@@ -231,6 +276,7 @@ private final class MockWatchifierTransport: WatchifierHTTPTransport, @unchecked
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         requests.append(request)
+        if let thrown { throw thrown }
         let url = request.url ?? URL(string: "https://watchifier.test")!
         let http = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
         return (body, http)

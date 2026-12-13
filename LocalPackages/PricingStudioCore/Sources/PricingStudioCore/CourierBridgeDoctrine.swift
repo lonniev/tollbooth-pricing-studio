@@ -116,6 +116,21 @@ public enum CourierBridgeDoctrine: Sendable {
     /// watchOS must not hold a raw relay WebSocket (TN3135).
     public static let rawRelayWebSocketAllowedOnWatchOS: Bool = false
 
+    /// Seconds the Watch must wait between `GET /pending` waves. Foreground
+    /// refresh, a push wake, and a view update share one in-flight poll and
+    /// cannot start another wave inside this gap. One wave may still ask
+    /// once per identity. The Watch must not become a denial-of-service client.
+    public static let minimumPendingSpacing: TimeInterval = 5
+
+    /// Seconds before the same APNs device token may be `POST /register`ed
+    /// again after a success. A failed attempt uses `minimumPendingSpacing`
+    /// as the floor so a token callback storm cannot repost immediately.
+    public static let minimumRegisterSpacing: TimeInterval = 60
+
+    /// Seconds between polite foreground polls while Grant Proxy is on screen.
+    /// Strictly longer than `minimumPendingSpacing`.
+    public static let foregroundPendingSpacing: TimeInterval = 20
+
     /// Optional outer tag on a kind-1059 approval wrap. The rumor stays
     /// encrypted; the tag only lets a bridge select approval wraps. Operators
     /// may omit it. Absence is not a reason to drop a wrap.
