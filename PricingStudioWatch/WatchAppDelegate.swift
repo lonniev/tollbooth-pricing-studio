@@ -1,19 +1,20 @@
 import Foundation
-import PricingStudioCore
 import UserNotifications
 import WatchKit
 
 /// Registers this Watch's own APNs token with tollbooth-watchifier and
-/// presents Allow Access from a content-free wake. There is no
-/// WatchConnectivity session.
+/// opens Grant Proxy from a content-free wake. There is no
+/// WatchConnectivity session. The wrist does not approve from a
+/// notification action.
 final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCenterDelegate {
     func applicationDidFinishLaunching() {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        // Approve requires unlock. Reject is destructive and may complete locked.
-        // The identifiers and options are `ProofApprovalService.makeCategory()`
-        // (Doctrine #7): approve `.authenticationRequired`, reject `.destructive`.
-        center.setNotificationCategories([ProofApprovalService.makeCategory()])
+        // The wrist decides on the Grant Proxy screen, including how long.
+        // The iPhone category (`ProofApprovalService.makeCategory()`, with
+        // "Approve · 2 hours" / "Reject") is not registered here. Clearing
+        // categories drops those actions on upgrade, so a tap opens this app.
+        center.setNotificationCategories(Set<UNNotificationCategory>())
         center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
             WKApplication.shared().registerForRemoteNotifications()
         }
@@ -47,42 +48,16 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
         }
     }
 
-    /// Same isolation as the iOS `NotificationDelegate`: these requirements are
-    /// nonisolated, and `UNUserNotificationCenter` / `UNNotification` are not
-    /// `Sendable`. Read what we need here, then hop to the main actor with
-    /// Sendable values only.
+    /// The protocol requirement is nonisolated. Foreground presentation does
+    /// not hop to the main actor: there is no approval action to run.
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification,
+        _: UNUserNotificationCenter,
+        willPresent _: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        let actionable = notification.request.content.categoryIdentifier == ProofApprovalService.categoryId
-        completionHandler(actionable ? [.banner, .list, .sound] : [])
+        // Watchifier's APNs alert is the one buzz. Present it when this app
+        // is already open. This app does not post a second local notification,
+        // and it does not approve from a notification action.
+        completionHandler([.banner, .list, .sound])
     }
-
-    nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse,
-        withCompletionHandler completionHandler: @escaping () -> Void
-    ) {
-        let action = response.actionIdentifier
-        let request = ProofApprovalService.ApprovalRequest(
-            userInfo: response.notification.request.content.userInfo
-        )
-        // The ObjC completion block isn't @Sendable. It runs once, after the
-        // main-actor hop, same as the iOS delegate.
-        let completion = WatchNotificationCompletion(run: completionHandler)
-        Task { @MainActor in
-            if let request {
-                await WatchApprovalCenter.shared.handleNotification(action: action, request: request)
-            }
-            completion.run()
-        }
-    }
-}
-
-/// One-shot box so a non-Sendable notification completion can cross to the
-/// main actor. Called exactly once.
-private struct WatchNotificationCompletion: @unchecked Sendable {
-    let run: () -> Void
 }

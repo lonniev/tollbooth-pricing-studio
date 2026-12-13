@@ -1,31 +1,55 @@
 import PricingStudioCore
 import SwiftUI
 
-/// Pending proxy grants only. No DM thread, no traffic list.
+/// Pending proxy grants only. One request is the decision. Two or more are a queue.
 struct WatchApprovalQueueView: View {
     @ObservedObject var center: WatchApprovalCenter
+    /// Set when a row in the two-or-more queue is open. One pending request
+    /// does not use this: that decision is the root.
+    @State private var openedEventId: String?
+
+    private var screen: WatchRootScreen {
+        WatchRootRouting.screen(
+            pairingNeeded: center.pairingNeeded,
+            hasLoadedIdentities: center.hasLoadedIdentities,
+            itemCount: center.items.count,
+            outcomeNote: center.outcomeNote,
+            faceNotice: center.faceNotice
+        )
+    }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if center.pairingNeeded {
-                    pairing
-                } else if center.items.isEmpty {
-                    if !center.hasLoadedIdentities && center.faceNotice == nil && center.outcomeNote == nil {
-                        ProgressView()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        empty
-                    }
+        Group {
+            switch screen {
+            case .loading:
+                titled {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            case .pairing:
+                titled { pairing }
+            case .notice, .allClear:
+                titled { resting }
+            case .confirmation:
+                titled { confirmation }
+            case .queue:
+                if let openedEventId, let item = center.items.first(where: { $0.eventId == openedEventId }) {
+                    WatchApprovalDetailView(item: item, center: center, onBack: { self.openedEventId = nil })
+                        .id(item.eventId)
                 } else {
-                    list
+                    titled { list }
+                }
+            case .decision:
+                if let item = center.items.first {
+                    WatchApprovalDetailView(item: item, center: center)
+                        .id(item.eventId)
                 }
             }
-            .safeAreaInset(edge: .top, spacing: 4) {
-                WatchGrantProxyTitle()
-                    .background(.background)
+        }
+        .onChange(of: center.items.map(\.eventId)) { _, ids in
+            if let openedEventId, !ids.contains(openedEventId) {
+                self.openedEventId = nil
             }
-            .toolbar(.hidden, for: .navigationBar)
         }
         .task { await center.refresh() }
     }
@@ -42,11 +66,18 @@ struct WatchApprovalQueueView: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(center.items) { item in
-                NavigationLink {
-                    WatchApprovalDetailView(item: item, center: center)
+                Button {
+                    openedEventId = item.eventId
                 } label: {
-                    row(item)
+                    HStack(spacing: 4) {
+                        row(item)
+                        Image(systemName: "chevron.forward")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
                 }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -63,10 +94,12 @@ struct WatchApprovalQueueView: View {
         }
     }
 
-    private var empty: some View {
+    /// All Clear, or a plain sentence when a check fails. A grant or decline
+    /// uses `confirmation` instead, so this face does not cover that sentence.
+    private var resting: some View {
         ScrollView {
             VStack(spacing: 8) {
-                if let note = center.outcomeNote {
+                if let note = center.outcomeNote, !WatchAllowAccessFace.isDecision(note) {
                     Text(note)
                         .font(.headline)
                         .multilineTextAlignment(.center)
@@ -105,6 +138,22 @@ struct WatchApprovalQueueView: View {
         }
     }
 
+    private var confirmation: some View {
+        let declined = center.outcomeNote == WatchAllowAccessFace.declined
+        return VStack(spacing: 8) {
+            Image(systemName: declined ? "xmark.shield.fill" : "checkmark.shield.fill")
+                .font(.title2)
+                .foregroundStyle(declined ? Color.red : Color.green)
+                .accessibilityHidden(true)
+            Text(center.outcomeNote ?? "")
+                .font(.headline)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 4)
+    }
+
     /// Connected when the last check succeeded and at least one identity is
     /// on the wrist. A skipped key stays in diagnostics. A notice already on
     /// the face explains itself, so this line stays hidden then.
@@ -114,6 +163,14 @@ struct WatchApprovalQueueView: View {
             identityCount: center.identityCount,
             keysNeedAttention: false
         )
+    }
+
+    private func titled<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .safeAreaInset(edge: .top, spacing: 4) {
+                WatchGrantProxyTitle()
+                    .background(.background)
+            }
     }
 
     private func row(_ item: WatchApprovalItem) -> some View {
@@ -128,6 +185,7 @@ struct WatchApprovalQueueView: View {
             countdown(item.expiresAt)
                 .font(.caption2.monospacedDigit())
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func countdown(_ expiresAt: Date) -> some View {
@@ -148,105 +206,189 @@ struct WatchApprovalQueueView: View {
 struct WatchApprovalDetailView: View {
     let item: WatchApprovalItem
     @ObservedObject var center: WatchApprovalCenter
-    @Environment(\.dismiss) private var dismiss
+    /// Nil when this decision is the root (one pending request). Set when
+    /// it was opened from the queue, so the title row can go back without
+    /// a system navigation title under the clock.
+    var onBack: (() -> Void)?
     @State private var duration: String
+    @State private var showDetails = false
 
-    init(item: WatchApprovalItem, center: WatchApprovalCenter) {
+    init(item: WatchApprovalItem, center: WatchApprovalCenter, onBack: (() -> Void)? = nil) {
         self.item = item
         self.center = center
+        self.onBack = onBack
         _duration = State(initialValue: ProofApprovalService.initialDuration(
             preferred: item.duration,
             options: item.durationOptions
         ))
+        _showDetails = State(initialValue: false)
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                labeled("Operator", item.operatorName)
-                labeled("Reason", item.reason)
-                durationPicker
-                labeled("Nonce", item.nonce)
-                labeled("Provenance", item.trustHeadline)
-                WatchApprovalQueueView.countdownLine(item.expiresAt)
+                if center.submittingEventId == nil, let note = center.outcomeNote {
+                    Text(note)
+                        .font(WatchAllowAccessFace.isDecision(note) ? .headline : .caption2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                prominent("Operator", item.operatorName, .headline)
+                prominent("Reason", item.reason, .body)
+                durationChoices
                 if center.submittingEventId == item.eventId {
-                    ProgressView("Approving…")
+                    ProgressView("Granting…")
                         .frame(maxWidth: .infinity)
                 }
-                if center.submittingEventId == nil {
-                    if let note = center.outcomeNote {
-                        Text(note)
-                            .font(WatchAllowAccessFace.isDecision(note) ? .headline : .caption2)
-                    }
-                    if let notice = center.faceNotice {
-                        Text(notice)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
+                if center.submittingEventId == nil, let notice = center.faceNotice {
+                    Text(notice)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
-                Button("Approve") {
+                Button {
                     let chosen = duration
-                    Task {
-                        if await center.approve(item, duration: chosen) {
-                            dismiss()
-                        }
+                    Task { await center.approve(item, duration: chosen) }
+                } label: {
+                    Text(WatchAllowAccessFace.grantButtonTitle(
+                        for: ProofApprovalService.durationLabel(for: duration)
+                    ))
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!center.approveEnabled(for: item))
+                Button(role: .destructive) {
+                    center.reject(item)
+                } label: {
+                    Text("Decline")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(.red)
+                .disabled(!center.declineEnabled(for: item))
+                // DisclosureGroup is unavailable on watchOS. This starts collapsed.
+                Button {
+                    showDetails.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Details")
+                        Spacer(minLength: 4)
+                        Image(systemName: showDetails ? "chevron.up" : "chevron.down")
+                            .font(.caption2)
+                            .accessibilityHidden(true)
                     }
                 }
-                .disabled(!center.approveEnabled(for: item))
-                Button("Reject", role: .destructive) {
-                    center.reject(item)
-                    dismiss()
+                .buttonStyle(.plain)
+                .font(.footnote)
+                if showDetails {
+                    VStack(alignment: .leading, spacing: 6) {
+                        detailLine("Nonce", item.nonce)
+                        detailLine("Provenance", item.trustHeadline)
+                        detailLine("npub", item.signerNpub)
+                        WatchApprovalQueueView.countdownLine(item.expiresAt)
+                    }
+                    .font(.footnote)
                 }
-                .disabled(!center.declineEnabled(for: item))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .safeAreaInset(edge: .top, spacing: 4) {
-            WatchGrantProxyTitle()
+            WatchGrantProxyTitle(onBack: onBack)
                 .background(.background)
         }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
     }
 
-    /// Compact watchOS picker. The choices are the form's own duration
-    /// examples (`ProofApprovalService.durationOptions`), defaulting to 2h.
-    private var durationPicker: some View {
-        Picker(item.durationTitle, selection: $duration) {
-            ForEach(item.durationOptions, id: \.self) { option in
-                Text(option).tag(option)
+    /// The form's `cache_duration` codes, on this screen. The selection stays
+    /// the code; the chip shows the plain label. Default is the form's default.
+    private var durationChoices: some View {
+        let rows = stride(from: 0, to: item.durationOptions.count, by: 2).map { index -> [String] in
+            Array(item.durationOptions[index..<min(index + 2, item.durationOptions.count)])
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(item.durationTitle)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            ForEach(rows, id: \.self) { row in
+                HStack(spacing: 4) {
+                    ForEach(row, id: \.self) { option in
+                        durationChip(option)
+                    }
+                    if row.count == 1 {
+                        Color.clear.frame(maxWidth: .infinity)
+                    }
+                }
             }
         }
-        .pickerStyle(.navigationLink)
+    }
+
+    private func durationChip(_ option: String) -> some View {
+        let selected = duration == option
+        return Button {
+            duration = option
+        } label: {
+            Text(ProofApprovalService.durationLabel(for: option))
+                .font(selected ? .caption2.bold() : .caption2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(selected ? Color.accentColor : Color.secondary)
+        .accessibilityAddTraits(selected ? .isSelected : AccessibilityTraits())
         .disabled(!center.approveEnabled(for: item))
     }
 
-    private func labeled(_ title: String, _ value: String) -> some View {
+    private func prominent(_ title: String, _ value: String, _ font: Font) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(value.isEmpty ? "—" : value)
+                .font(font)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func detailLine(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(title)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             Text(value.isEmpty ? "—" : value)
-                .font(.footnote)
+                .font(.caption2)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
-/// Screen title, half a line below the watchOS clock. The system navigation
-/// title sits against that clock, so the words live in the view instead.
+/// Screen title, 8 points below the watchOS clock. The words live in the
+/// view so they do not sit under a system navigation bar.
 private struct WatchGrantProxyTitle: View {
+    var onBack: (() -> Void)? = nil
+
     var body: some View {
-        Text(WatchAllowAccessFace.screenTitle)
-            .font(.headline)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 8)
-            .padding(.bottom, 2)
-            .padding(.horizontal, 8)
-            .accessibilityAddTraits(.isHeader)
+        HStack(spacing: 4) {
+            if let onBack {
+                Button(action: onBack) {
+                    Image(systemName: "chevron.backward")
+                        .font(.body.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back")
+            }
+            Text(WatchAllowAccessFace.screenTitle)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 8)
+        .padding(.bottom, 2)
+        .padding(.horizontal, 8)
     }
 }
 
-private extension WatchApprovalQueueView {
+fileprivate extension WatchApprovalQueueView {
     static func countdownLine(_ expiresAt: Date) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             Text(remaining(until: expiresAt, now: context.date))

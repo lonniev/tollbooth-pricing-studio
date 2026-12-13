@@ -162,7 +162,7 @@ changes:
 |---|---|---|---|
 | 1 | **tollbooth-watchifier** | Companion repo | Patron-operated relay watcher + APNs sender + HTTPS ciphertext relay. Holds npub→token map. Sends content-free wakes. Serves `GET /pending` and `POST /publish`. |
 | 2 | **iPhone wake handling** | This repo | Receive content-free push → drain relays → classify via `ProofApprovalService` → render per Proof-Request Trust Verdict. Approvals on Watch suppresses the iPhone Allow Access banner. |
-| 3 | **Independent watchOS app** | `PricingStudioWatch/` (not yet an Xcode target) | Own APNs token, `courier-proof-approval` category (Approve requires unlock, Reject is destructive), expiry countdown. Wake, `GET /pending`, decrypt, provenance, sign one NIP-59 reply, `POST /publish`. No DM chat. |
+| 3 | **Independent watchOS app** | `PricingStudioWatch/` | Own APNs token. Grant Proxy is the decision screen (duration included). The Watch does not register the iPhone Approve/Reject category and does not post a second local banner on top of Watchifier's alert. Wake, `GET /pending`, decrypt, provenance, sign one NIP-59 reply, `POST /publish`. No DM chat. |
 
 A minimal Nostr Watch app is a reasonable scope for item 3: it makes the
 Watch a first-class DPYC approval surface rather than a mirror of the phone.

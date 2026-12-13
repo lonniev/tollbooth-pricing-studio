@@ -11,8 +11,19 @@ public enum WatchAllowAccessFace {
     public static let screenTitle = "Grant Proxy?"
     public static let allClearTitle = "All Clear"
     public static let allClearBody = "No access requests right now. When an app asks for your sign-off, your Watch will tap you here."
-    public static let approved = "Approved."
-    public static let rejected = "Rejected."
+    public static let declined = "Declined."
+
+    /// Primary button on the decision screen. `durationLabel` is already
+    /// plain language (`2 hours`), not a `cache_duration` code.
+    public static func grantButtonTitle(for durationLabel: String) -> String {
+        "Grant for \(durationLabel)"
+    }
+
+    /// Confirmation held on the face before All Clear.
+    public static func granted(for durationLabel: String) -> String {
+        "Granted for \(durationLabel)."
+    }
+
     /// No saved key can register. Shown instead of a connected footer.
     public static let syncKeysOnPhone = "Open Pricing Studio on iPhone to sync your keys."
     public static let notificationRegistrationFailed = "This Watch couldn't register for notifications."
@@ -24,7 +35,9 @@ public enum WatchAllowAccessFace {
     private static let generic = "Something went wrong. Your Watch will try again."
 
     public static func isDecision(_ text: String) -> Bool {
-        text == approved || text == rejected
+        if text == declined { return true }
+        guard text.hasPrefix("Granted for "), text.hasSuffix(".") else { return false }
+        return !text.dropFirst("Granted for ".count).dropLast().isEmpty
     }
 
     /// "Watching 1 identity · Connected", or the plural, when at least one
