@@ -11,6 +11,18 @@ public enum WatchAllowAccessFace {
     public static let screenTitle = "Grant Proxy?"
     public static let allClearTitle = "All Clear"
     public static let allClearBody = "No access requests right now. When an app asks for your sign-off, your Watch will tap you here."
+
+    /// Shown until the first `GET /pending` pass finishes. All Clear is not
+    /// this sentence: a launch that has not heard back yet must not say the
+    /// queue is empty.
+    public static let checkingForRequests = "Checking for requests…"
+
+    /// Shown when a push named a request and that request is not on screen yet.
+    public static let openingRequest = "Opening the request…"
+
+    public static func checkingTitle(openingPushedRequest: Bool) -> String {
+        openingPushedRequest ? openingRequest : checkingForRequests
+    }
     public static let declined = "Declined."
 
     /// Primary button on the decision screen. `durationLabel` is already
@@ -82,5 +94,83 @@ public enum WatchAllowAccessFace {
             return unreachable
         }
         return generic
+    }
+}
+
+/// Whether Grant Proxy copy fits a watch face.
+///
+/// Widths are the full 41 / 45 / 49 mm point sizes. `horizontalChrome` is
+/// the resting stack's 4 pt padding on each side plus about 8 pt of bezel
+/// on each side. Headline is 17 pt. SF Compact's average advance for this
+/// sentence, including the ellipsis, is about 0.56 em. `minimumScale` is
+/// what the loading line uses, so a 41 mm face can keep the sentence on
+/// one line and a wrap still fits on two.
+public enum WatchFaceLayout {
+    public struct Screen: Equatable, Sendable {
+        public let name: String
+        public let points: CGFloat
+
+        public init(name: String, points: CGFloat) {
+            self.name = name
+            self.points = points
+        }
+    }
+
+    public static let screens: [Screen] = [
+        Screen(name: "41mm", points: 176),
+        Screen(name: "45mm", points: 198),
+        Screen(name: "49mm", points: 205),
+    ]
+
+    public static let horizontalChrome: CGFloat = 24
+    public static let headlinePointSize: CGFloat = 17
+    public static let headlineAdvance: CGFloat = 0.56
+    public static let minimumScale: CGFloat = 0.7
+
+    public static func usableWidth(_ screen: Screen) -> CGFloat {
+        screen.points - horizontalChrome
+    }
+
+    /// Estimated width of `text` at headline size, scaled.
+    public static func estimatedWidth(_ text: String, scale: CGFloat = 1) -> CGFloat {
+        CGFloat(text.count) * headlinePointSize * headlineAdvance * scale
+    }
+
+    /// True when `text` fits `lines` lines at `scale` on `screen`.
+    /// A two-line check uses the longer piece after a break at a space
+    /// near the middle, which is how the checking sentences wrap.
+    public static func fits(_ text: String, on screen: Screen, scale: CGFloat = 1, lines: Int = 1) -> Bool {
+        let width = usableWidth(screen)
+        guard width > 0, lines > 0 else { return false }
+        if lines == 1 {
+            return estimatedWidth(text, scale: scale) <= width
+        }
+        let piece = longestWrappedLine(text)
+        return estimatedWidth(piece, scale: scale) <= width
+    }
+
+    private static func longestWrappedLine(_ text: String) -> String {
+        let parts = text.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count > 1 else { return text }
+        var best = ""
+        var current: [String] = []
+        let budget = max(1, text.count / 2)
+        var count = 0
+        for part in parts {
+            let next = count + (current.isEmpty ? 0 : 1) + part.count
+            if !current.isEmpty, next > budget {
+                best = longer(best, current.joined(separator: " "))
+                current = [part]
+                count = part.count
+            } else {
+                current.append(part)
+                count = next
+            }
+        }
+        return longer(best, current.joined(separator: " "))
+    }
+
+    private static func longer(_ lhs: String, _ rhs: String) -> String {
+        lhs.count >= rhs.count ? lhs : rhs
     }
 }

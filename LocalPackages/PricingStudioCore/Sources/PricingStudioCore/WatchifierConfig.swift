@@ -28,6 +28,8 @@ public struct WatchifierPreferences: Equatable, Sendable {
     public static let registeredTokenKey = "watchifier.registeredWatchTokenHex"
     public static let lastRegisteredAtKey = "watchifier.lastRegisteredAt"
     public static let lastErrorKey = "watchifier.lastError"
+    /// Token + identity + timestamp for registrations that should not be repeated.
+    public static let registrationLedgerKey = "watchifier.registrationLedger"
 
     public static let productionBridgeURLString = "https://watchifier.tollbooth-dpyc.com"
     public static let sandboxBridgeURLString = "https://watchifier-sandbox.tollbooth-dpyc.com"

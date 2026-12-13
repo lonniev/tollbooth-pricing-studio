@@ -12,6 +12,7 @@ struct WatchApprovalQueueView: View {
         WatchRootRouting.screen(
             pairingNeeded: center.pairingNeeded,
             hasLoadedIdentities: center.hasLoadedIdentities,
+            hasCompletedRefresh: center.hasCompletedRefresh,
             itemCount: center.items.count,
             outcomeNote: center.outcomeNote,
             faceNotice: center.faceNotice
@@ -20,12 +21,68 @@ struct WatchApprovalQueueView: View {
 
     var body: some View {
         Group {
+            if let item = pushedItem {
+                WatchApprovalDetailView(
+                    item: item,
+                    center: center,
+                    onBack: center.items.count > 1 ? { center.dismissPushFocus() } : nil
+                )
+                .id(item.eventId)
+            } else if center.focusedEventId != nil, !center.hasCompletedRefresh, !center.pairingNeeded {
+                // The tap named a request that is not loaded yet. An older
+                // queue, or All Clear, would be the wrong screen.
+                queuedLoading
+            } else {
+                queued
+            }
+        }
+        .onChange(of: center.items.map(\.eventId)) { _, ids in
+            if let openedEventId, !ids.contains(openedEventId) {
+                self.openedEventId = nil
+            }
+        }
+        // Restart bumps `foregroundLoop`, which cancels this task and starts
+        // another. Cancelling the task does not cancel the URLSession call;
+        // Restart does that through the traffic guard, and the next loop
+        // shares whatever is still in flight.
+        .task(id: center.foregroundLoop) { await center.maintainWhileActive() }
+    }
+
+    /// The request a tap named, once it is actually in the queue.
+    private var pushedItem: WatchApprovalItem? {
+        guard let eventId = WatchPushedRequestRouting.eventToOpen(
+            focusedEventId: center.focusedEventId,
+            eventIds: center.items.map(\.eventId)
+        ) else { return nil }
+        return center.items.first { WatchPushPayload.sameEvent($0.eventId, eventId) }
+    }
+
+    /// Checking, or opening the request a tap named. Not All Clear.
+    private var queuedLoading: some View {
+        titled {
+            VStack(spacing: 8) {
+                ProgressView()
+                // One or two lines. 41 mm scales the headline; 45 mm and
+                // 49 mm fit it, and a wrap still fits the bezel.
+                Text(WatchAllowAccessFace.checkingTitle(
+                    openingPushedRequest: center.focusedEventId != nil
+                ))
+                .font(.headline)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(WatchFaceLayout.minimumScale)
+                .allowsTightening(true)
+                .frame(maxWidth: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var queued: some View {
+        Group {
             switch screen {
             case .loading:
-                titled {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                queuedLoading
             case .pairing:
                 titled { pairing }
             case .notice, .allClear:
@@ -46,16 +103,6 @@ struct WatchApprovalQueueView: View {
                 }
             }
         }
-        .onChange(of: center.items.map(\.eventId)) { _, ids in
-            if let openedEventId, !ids.contains(openedEventId) {
-                self.openedEventId = nil
-            }
-        }
-        // Restart bumps `foregroundLoop`, which cancels this task and starts
-        // another. Cancelling the task does not cancel the URLSession call;
-        // Restart does that through the traffic guard, and the next loop
-        // shares whatever is still in flight.
-        .task(id: center.foregroundLoop) { await center.maintainWhileActive() }
     }
 
     private var list: some View {

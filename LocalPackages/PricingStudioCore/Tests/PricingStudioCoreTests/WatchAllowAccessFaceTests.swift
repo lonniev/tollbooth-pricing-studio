@@ -77,6 +77,28 @@ final class WatchAllowAccessFaceTests: XCTestCase {
         XCTAssertEqual(WatchAllowAccessFace.screenTitle, "Grant Proxy?")
         XCTAssertFalse(WatchAllowAccessFace.screenTitle.contains("Allow Access"))
         XCTAssertEqual(WatchAllowAccessFace.allClearTitle, "All Clear")
+        XCTAssertNotEqual(WatchAllowAccessFace.checkingForRequests, WatchAllowAccessFace.allClearTitle)
+        XCTAssertNotEqual(WatchAllowAccessFace.openingRequest, WatchAllowAccessFace.allClearTitle)
+        XCTAssertEqual(
+            WatchAllowAccessFace.checkingTitle(openingPushedRequest: false),
+            WatchAllowAccessFace.checkingForRequests
+        )
+        XCTAssertEqual(
+            WatchAllowAccessFace.checkingTitle(openingPushedRequest: true),
+            WatchAllowAccessFace.openingRequest
+        )
+        for screen in WatchFaceLayout.screens {
+            for sentence in [WatchAllowAccessFace.checkingForRequests, WatchAllowAccessFace.openingRequest] {
+                XCTAssertTrue(
+                    WatchFaceLayout.fits(sentence, on: screen, scale: WatchFaceLayout.minimumScale, lines: 1),
+                    "\(sentence) should fit \(screen.name) on one line at scale \(WatchFaceLayout.minimumScale)"
+                )
+                XCTAssertTrue(
+                    WatchFaceLayout.fits(sentence, on: screen, scale: 1, lines: 2),
+                    "\(sentence) should fit \(screen.name) on two lines"
+                )
+            }
+        }
         XCTAssertTrue(WatchAllowAccessFace.isDecision(WatchAllowAccessFace.granted(for: "2 hours")))
         XCTAssertTrue(WatchAllowAccessFace.isDecision(WatchAllowAccessFace.declined))
         XCTAssertFalse(WatchAllowAccessFace.isDecision("Watchifier HTTP 401: bad signature"))

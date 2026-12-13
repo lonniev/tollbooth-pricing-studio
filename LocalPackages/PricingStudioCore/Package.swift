@@ -8,8 +8,10 @@ import PackageDescription
 // Only and Approvals-on-Watch banner suppression), the Watchifier HTTPS client
 // (WatchifierClient), multi-identity Watch registration and pending merge
 // (WatchApprovalRoster), the Watch poll/register cadence that keeps the
-// wrist from hammering Watchifier (WatchTrafficGuard, including Restart's
-// cancel that keeps the floor), the Watch build line and TestFlight update
+// wrist from hammering Watchifier (WatchTrafficGuard, one wire for pending,
+// register, and publish, including Restart's cancel that keeps the floor),
+// the pushed-request payload (WatchPushPayload) and the register ledger,
+// the Watch build line and TestFlight update
 // notice (WatchBuildInfo), screening mismatched npub/nsec pairs
 // (PatronIdentityFilter), Watch face copy (WatchAllowAccessFace), Grant Proxy
 // routing and the confirmation hold (WatchRootRouting, WatchOutcomeHold), the

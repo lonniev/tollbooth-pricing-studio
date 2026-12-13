@@ -14,6 +14,9 @@ public struct WatchSessionMemory: Equatable, Sendable {
     public var resolvedEventIds: [String]
     public var identityCount: Int
     public var hasLoadedIdentities: Bool
+    /// True only after a `GET /pending` pass heard back. Restart clears it
+    /// so the face checks again instead of saying All Clear with an empty queue.
+    public var hasCompletedRefresh: Bool
     public var pairingNeeded: Bool
     public var skippedInvalidCount: Int
     public var decisionEpoch: Int
@@ -26,6 +29,7 @@ public struct WatchSessionMemory: Equatable, Sendable {
         resolvedEventIds: [String],
         identityCount: Int,
         hasLoadedIdentities: Bool,
+        hasCompletedRefresh: Bool,
         pairingNeeded: Bool,
         skippedInvalidCount: Int,
         decisionEpoch: Int
@@ -37,6 +41,7 @@ public struct WatchSessionMemory: Equatable, Sendable {
         self.resolvedEventIds = resolvedEventIds
         self.identityCount = identityCount
         self.hasLoadedIdentities = hasLoadedIdentities
+        self.hasCompletedRefresh = hasCompletedRefresh
         self.pairingNeeded = pairingNeeded
         self.skippedInvalidCount = skippedInvalidCount
         self.decisionEpoch = decisionEpoch
@@ -53,6 +58,7 @@ public struct WatchSessionMemory: Equatable, Sendable {
             resolvedEventIds: [],
             identityCount: 0,
             hasLoadedIdentities: false,
+            hasCompletedRefresh: false,
             pairingNeeded: false,
             skippedInvalidCount: 0,
             decisionEpoch: decisionEpoch + 1

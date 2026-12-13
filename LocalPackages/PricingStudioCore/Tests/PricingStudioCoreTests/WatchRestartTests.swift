@@ -17,6 +17,7 @@ final class WatchRestartTests: XCTestCase {
             resolvedEventIds: ["event-1", "event-2"],
             identityCount: 3,
             hasLoadedIdentities: true,
+            hasCompletedRefresh: true,
             pairingNeeded: false,
             skippedInvalidCount: 1,
             decisionEpoch: 4
@@ -29,7 +30,19 @@ final class WatchRestartTests: XCTestCase {
         XCTAssertEqual(after.resolvedEventIds, [])
         XCTAssertEqual(after.identityCount, 0)
         XCTAssertFalse(after.hasLoadedIdentities)
+        XCTAssertFalse(after.hasCompletedRefresh)
         XCTAssertFalse(after.pairingNeeded)
+        XCTAssertEqual(
+            WatchRootRouting.screen(
+                pairingNeeded: after.pairingNeeded,
+                hasLoadedIdentities: after.hasLoadedIdentities,
+                hasCompletedRefresh: after.hasCompletedRefresh,
+                itemCount: after.itemCount,
+                outcomeNote: after.outcomeNote,
+                faceNotice: after.faceNotice
+            ),
+            .loading
+        )
         XCTAssertEqual(after.skippedInvalidCount, 0)
         XCTAssertEqual(after.decisionEpoch, 5)
     }
@@ -48,6 +61,7 @@ final class WatchRestartTests: XCTestCase {
             resolvedEventIds: ["event"],
             identityCount: 1,
             hasLoadedIdentities: true,
+            hasCompletedRefresh: true,
             pairingNeeded: false,
             skippedInvalidCount: 0,
             decisionEpoch: 2
