@@ -56,12 +56,17 @@ final class WatchApprovalCenter: ObservableObject {
 
     @Published private(set) var items: [WatchApprovalItem] = []
     @Published private(set) var pairingNeeded = false
-    @Published private(set) var status = "Waiting for Allow Access."
-    /// "Approved.", "Rejected.", or the last failure, until the next refresh.
+    @Published private(set) var hasLoadedIdentities = false
+    /// "Approved." or "Rejected." until the next refresh that does not race a tap.
     @Published private(set) var outcomeNote: String?
+    /// Plain failure wording. The raw Watchifier string stays in `watchifier.lastError`.
+    @Published private(set) var faceNotice: String?
+    @Published private(set) var identityCount = 0
+    @Published private(set) var keysNeedAttention = false
     /// Event id whose Approve tap is waiting on `POST /publish`.
     @Published private(set) var submittingEventId: String?
 
+    private var skippedInvalidCount = 0
     private var resolved = WatchResolvedEvents()
     /// Local notifications already posted. A refresh must not post these again.
     private var notified = WatchNotifiedEvents()
@@ -73,42 +78,36 @@ final class WatchApprovalCenter: ObservableObject {
 
     func register(deviceToken: Data) async {
         let hex = CourierBridgeWake.hexEncodeDeviceToken(deviceToken)
-        let identities = WatchKeyStore.loadIdentities()
-        guard !identities.isEmpty else {
-            showPairing()
+        let roster = WatchKeyStore.loadRoster()
+        adopt(roster)
+        guard !roster.identities.isEmpty else {
+            if roster.skippedInvalidCount > 0 {
+                showUnusableKeys()
+            } else {
+                showPairing()
+            }
             return
         }
         pairingNeeded = false
-        let bridges = bridges(for: identities)
+        let epoch = decisionEpoch
         let report = await WatchApprovalRoster.registerAll(
-            bridges,
+            bridges(for: roster.identities),
             deviceToken: hex,
             environment: apsEnvironment,
             bundleId: bundleId,
             relays: cachedRelays()
         )
-        guard !report.registeredNpubs.isEmpty else {
-            let message = report.failed.first?.message ?? Self.pairingMessage
-            WatchifierPreferences.setLastError(message)
-            status = message
-            outcomeNote = message
-            return
+        if !report.registeredNpubs.isEmpty {
+            WatchifierPreferences.setRegisteredWatchToken(hex, at: Date())
         }
-        WatchifierPreferences.setRegisteredWatchToken(hex, at: Date())
-        if report.failed.isEmpty {
-            WatchifierPreferences.setLastError(nil)
-            status = "Registered with Watchifier."
-        } else {
-            let total = report.registeredNpubs.count + report.failed.count
-            let message = "Registered \(report.registeredNpubs.count) of \(total) identities. \(report.failed[0].message)"
-            WatchifierPreferences.setLastError(message)
-            status = message
-        }
+        // A tap that landed while registration was in flight keeps its note.
+        guard epoch == decisionEpoch else { return }
+        present(report.failed.map(\.message))
     }
 
     func noteRegistrationFailure(_ message: String) {
         WatchifierPreferences.setLastError(message)
-        status = message
+        faceNotice = WatchAllowAccessFace.notificationRegistrationFailed
     }
 
     /// Content-free Courier Bridge wake, or an APNs alert that brought the app up.
@@ -119,22 +118,24 @@ final class WatchApprovalCenter: ObservableObject {
     }
 
     func refresh() async {
-        let identities = WatchKeyStore.loadIdentities()
-        guard !identities.isEmpty else {
-            showPairing()
+        let roster = WatchKeyStore.loadRoster()
+        adopt(roster)
+        guard !roster.identities.isEmpty else {
+            if roster.skippedInvalidCount > 0 {
+                showUnusableKeys()
+            } else {
+                showPairing()
+            }
             return
         }
         pairingNeeded = false
         let epoch = decisionEpoch
-        let report = await WatchApprovalRoster.poll(bridges(for: identities))
+        let report = await WatchApprovalRoster.poll(bridges(for: roster.identities))
         guard !report.batches.isEmpty else {
             // A decision landed while this refresh was in flight. Keep its note.
             guard epoch == decisionEpoch else { return }
-            if let message = report.failed.first?.message {
-                WatchifierPreferences.setLastError(message)
-                status = message
-                outcomeNote = message
-            }
+            outcomeNote = nil
+            present(report.failed.map(\.message))
             return
         }
         let now = Date()
@@ -143,18 +144,13 @@ final class WatchApprovalCenter: ObservableObject {
         // Merge after the fetches return so an approve that finished while
         // they were in flight is already in `resolved` and cannot come back.
         let owned = WatchApprovalRoster.merge(report.batches, hiding: resolved, now: now)
-        let next = classify(owned, identities: identities)
+        let next = classify(owned, identities: roster.identities)
             .filter { !resolved.contains($0.eventId, now: now) }
         items = next
         postLocalNotifications(for: next, now: now)
         guard epoch == decisionEpoch else { return }
         outcomeNote = nil
-        status = next.isEmpty ? "No Allow Access waiting." : "\(next.count) Allow Access"
-        if let message = report.failed.first?.message {
-            WatchifierPreferences.setLastError(message)
-        } else {
-            WatchifierPreferences.setLastError(nil)
-        }
+        present(report.failed.map(\.message))
     }
 
     @discardableResult
@@ -202,7 +198,7 @@ final class WatchApprovalCenter: ObservableObject {
             )
             resolved.insert(item.eventId, now: Date())
             dismiss(item)
-            noteDecision("Approved.")
+            noteDecision(WatchAllowAccessFace.approved)
             WatchifierPreferences.setLastError(nil)
             rememberRelay(item.pinnedRelay)
             return true
@@ -223,7 +219,7 @@ final class WatchApprovalCenter: ObservableObject {
         ) else { return }
         resolved.insert(item.eventId, now: Date())
         dismiss(item)
-        noteDecision("Rejected.")
+        noteDecision(WatchAllowAccessFace.rejected)
     }
 
     func approveEnabled(for item: WatchApprovalItem, now: Date = Date()) -> Bool {
@@ -488,23 +484,67 @@ final class WatchApprovalCenter: ObservableObject {
         UserDefaults.standard.set(relays, forKey: Self.relayKey)
     }
 
+    private func adopt(_ roster: WatchKeyStore.Roster) {
+        hasLoadedIdentities = true
+        identityCount = roster.identities.count
+        skippedInvalidCount = roster.skippedInvalidCount
+    }
+
+    /// Raw failure strings go to `watchifier.lastError`. The face gets a plain sentence.
+    private func present(_ failures: [String]) {
+        let raws = failures.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let skippedNote = PatronIdentityFilter.diagnosticNote(skippedInvalidCount: skippedInvalidCount)
+        if raws.isEmpty {
+            faceNotice = nil
+            keysNeedAttention = skippedInvalidCount > 0
+            WatchifierPreferences.setLastError(skippedNote)
+            return
+        }
+        var diagnostic = raws.joined(separator: "\n")
+        if let skippedNote {
+            diagnostic = skippedNote + "\n" + diagnostic
+        }
+        WatchifierPreferences.setLastError(diagnostic)
+        faceNotice = WatchAllowAccessFace.message(forTechnical: raws)
+        keysNeedAttention = skippedInvalidCount > 0 || raws.contains { WatchAllowAccessFace.suggestsKeyAttention($0) }
+    }
+
+    private func showUnusableKeys() {
+        pairingNeeded = false
+        items = []
+        identityCount = 0
+        keysNeedAttention = true
+        faceNotice = "Open Pricing Studio on your iPhone and check the saved keys."
+        outcomeNote = nil
+        hasLoadedIdentities = true
+        WatchifierPreferences.setLastError(
+            PatronIdentityFilter.diagnosticNote(skippedInvalidCount: skippedInvalidCount)
+        )
+    }
+
     private func showPairing() {
         pairingNeeded = true
         items = []
-        status = Self.pairingMessage
+        identityCount = 0
+        keysNeedAttention = false
+        faceNotice = nil
         outcomeNote = nil
+        hasLoadedIdentities = true
         WatchifierPreferences.setLastError(Self.pairingMessage)
     }
 
     private func noteDecision(_ text: String) {
         decisionEpoch += 1
-        status = text
         outcomeNote = text
+        faceNotice = nil
     }
 
     private func record(_ error: Error) {
-        let message = error.localizedDescription
+        let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         WatchifierPreferences.setLastError(message)
-        noteDecision(message)
+        decisionEpoch += 1
+        outcomeNote = nil
+        faceNotice = WatchAllowAccessFace.message(forTechnical: message)
+        keysNeedAttention = skippedInvalidCount > 0 || WatchAllowAccessFace.suggestsKeyAttention(message)
     }
 }

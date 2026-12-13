@@ -7,7 +7,9 @@ import PackageDescription
 // (ProofApprovalService), proof provenance, notification prefs (including Approvals
 // Only and Approvals-on-Watch banner suppression), the Watchifier HTTPS client
 // (WatchifierClient), multi-identity Watch registration and pending merge
-// (WatchApprovalRoster), the Courier Bridge wake doctrine
+// (WatchApprovalRoster), screening mismatched npub/nsec pairs
+// (PatronIdentityFilter) and Watch face copy (WatchAllowAccessFace), the Courier
+// Bridge wake doctrine
 // (CourierBridgeDoctrine), content-free wake recognition +
 // device-token registration shape (CourierBridgeWake), live-subscription
 // roster reconciliation (SubscriptionRoster, issue #148), and OpenRouter
@@ -23,11 +25,17 @@ let package = Package(
     products: [
         .library(name: "PricingStudioCore", targets: ["PricingStudioCore"]),
     ],
+    dependencies: [
+        .package(path: "../DPYCAuthKit"),
+    ],
     targets: [
         .target(name: "PricingStudioCore"),
         .testTarget(
             name: "PricingStudioCoreTests",
-            dependencies: ["PricingStudioCore"],
+            dependencies: [
+                "PricingStudioCore",
+                .product(name: "DPYCAuthKit", package: "DPYCAuthKit"),
+            ],
             // Golden courier forms copied from tollbooth-dpyc
             // tests/fixtures/courier_form/ — the cross-repo contract.
             resources: [.copy("Fixtures")]

@@ -1,0 +1,1 @@
+- The Watch skips a saved key whose secret does not match its public key. A mismatched Keychain item no longer signs Allow Access checks, which was failing every one of them with a bad signature.

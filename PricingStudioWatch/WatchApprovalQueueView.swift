@@ -11,7 +11,11 @@ struct WatchApprovalQueueView: View {
                 if center.pairingNeeded {
                     pairing
                 } else if center.items.isEmpty {
-                    empty
+                    if !center.hasLoadedIdentities && center.faceNotice == nil && center.outcomeNote == nil {
+                        ProgressView()
+                    } else {
+                        empty
+                    }
                 } else {
                     list
                 }
@@ -25,7 +29,12 @@ struct WatchApprovalQueueView: View {
         List {
             if let note = center.outcomeNote {
                 Text(note)
-                    .font(isDecision ? .headline : .footnote)
+                    .font(WatchAllowAccessFace.isDecision(note) ? .headline : .footnote)
+            }
+            if let notice = center.faceNotice {
+                Text(notice)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
             ForEach(center.items) { item in
                 NavigationLink {
@@ -50,15 +59,55 @@ struct WatchApprovalQueueView: View {
     }
 
     private var empty: some View {
-        VStack(spacing: 8) {
-            Text(center.outcomeNote ?? center.status)
-                .font(isDecision ? .headline : .footnote)
-                .multilineTextAlignment(.center)
+        ScrollView {
+            VStack(spacing: 8) {
+                if let note = center.outcomeNote {
+                    Text(note)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                }
+                if let notice = center.faceNotice {
+                    Image(systemName: "exclamationmark.shield.fill")
+                        .font(.title2)
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text(notice)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                } else {
+                    Image(systemName: "checkmark.shield.fill")
+                        .font(.title2)
+                        .foregroundStyle(.green)
+                        .accessibilityHidden(true)
+                    Text(WatchAllowAccessFace.allClearTitle)
+                        .font(.headline)
+                    Text(WatchAllowAccessFace.allClearBody)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                if let footer = readinessFooter {
+                    Text(footer)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 4)
         }
     }
 
-    private var isDecision: Bool {
-        center.outcomeNote == "Approved." || center.outcomeNote == "Rejected."
+    /// Connected when the last check succeeded. A key problem replaces that line.
+    /// A network failure already explains itself, so it does not also say Connected.
+    private var readinessFooter: String? {
+        if center.faceNotice != nil && !center.keysNeedAttention { return nil }
+        return WatchAllowAccessFace.readinessFooter(
+            identityCount: center.identityCount,
+            keysNeedAttention: center.keysNeedAttention
+        )
     }
 
     private func row(_ item: WatchApprovalItem) -> some View {
@@ -118,9 +167,16 @@ struct WatchApprovalDetailView: View {
                     ProgressView("Approving…")
                         .frame(maxWidth: .infinity)
                 }
-                if let note = center.outcomeNote, center.submittingEventId == nil {
-                    Text(note)
-                        .font(.caption2)
+                if center.submittingEventId == nil {
+                    if let note = center.outcomeNote {
+                        Text(note)
+                            .font(WatchAllowAccessFace.isDecision(note) ? .headline : .caption2)
+                    }
+                    if let notice = center.faceNotice {
+                        Text(notice)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Button("Approve") {
                     let chosen = duration
