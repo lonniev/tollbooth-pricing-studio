@@ -64,6 +64,27 @@ public struct WatchifierIdentityBridge: WatchIdentityBridge, Sendable {
     }
 }
 
+/// Event ids remembered until `lifetime` passes. In memory only.
+struct ExpiringEventIds: Equatable, Sendable {
+    var lifetime: TimeInterval
+    private var expiry: [String: Date] = [:]
+
+    mutating func insert(_ eventId: String, now: Date) {
+        let id = eventId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return }
+        expiry[id] = now.addingTimeInterval(lifetime)
+    }
+
+    mutating func prune(now: Date) {
+        expiry = expiry.filter { $0.value > now }
+    }
+
+    func contains(_ eventId: String, now: Date) -> Bool {
+        guard let until = expiry[eventId] else { return false }
+        return until > now
+    }
+}
+
 /// Event ids this Watch has already approved or declined.
 ///
 /// In memory only: the process dying drops it. Watchifier's delete of the
@@ -76,27 +97,52 @@ public struct WatchResolvedEvents: Equatable, Sendable {
     /// short enough that the set is not a second copy of Watchifier's queue.
     public static let lifetime: TimeInterval = 15 * 60
 
-    private var expiry: [String: Date]
-    public let lifetime: TimeInterval
+    private var ids: ExpiringEventIds
+    public var lifetime: TimeInterval { ids.lifetime }
 
     public init(lifetime: TimeInterval = WatchResolvedEvents.lifetime) {
-        self.lifetime = lifetime
-        self.expiry = [:]
+        ids = ExpiringEventIds(lifetime: lifetime)
     }
 
     public mutating func insert(_ eventId: String, now: Date) {
-        let id = eventId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !id.isEmpty else { return }
-        expiry[id] = now.addingTimeInterval(lifetime)
+        ids.insert(eventId, now: now)
     }
 
     public mutating func prune(now: Date) {
-        expiry = expiry.filter { $0.value > now }
+        ids.prune(now: now)
     }
 
     public func contains(_ eventId: String, now: Date) -> Bool {
-        guard let until = expiry[eventId] else { return false }
-        return until > now
+        ids.contains(eventId, now: now)
+    }
+}
+
+/// Event ids that already posted a local Allow Access notification.
+///
+/// Each post uses the default sound, which is the haptic. A later `refresh`
+/// of the same still-pending wrap must not post again. Remembered for the
+/// Allow Access offer window, then dropped.
+public struct WatchNotifiedEvents: Equatable, Sendable {
+    /// Same length as the offer on the wrist (`WatchApprovalCenter.offerSeconds`).
+    public static let lifetime: TimeInterval = 2 * 60 * 60
+
+    private var ids: ExpiringEventIds
+    public var lifetime: TimeInterval { ids.lifetime }
+
+    public init(lifetime: TimeInterval = WatchNotifiedEvents.lifetime) {
+        ids = ExpiringEventIds(lifetime: lifetime)
+    }
+
+    public mutating func insert(_ eventId: String, now: Date) {
+        ids.insert(eventId, now: now)
+    }
+
+    public mutating func prune(now: Date) {
+        ids.prune(now: now)
+    }
+
+    public func contains(_ eventId: String, now: Date) -> Bool {
+        ids.contains(eventId, now: now)
     }
 }
 
@@ -282,6 +328,26 @@ public enum WatchApprovalRoster {
             replyContent: applied,
             resolveEventId: id
         )
+    }
+
+    /// Pending event ids that still need a local notification.
+    ///
+    /// A second call with the same ids, while they are inside `alreadyNotified`,
+    /// returns nothing. That is what keeps a refresh from buzzing again.
+    public static func eventIdsToNotify(
+        _ eventIds: [String],
+        alreadyNotified: WatchNotifiedEvents,
+        now: Date
+    ) -> [String] {
+        var fresh: [String] = []
+        var seen: Set<String> = []
+        for eventId in eventIds {
+            let id = eventId.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty, seen.insert(id).inserted else { continue }
+            guard !alreadyNotified.contains(id, now: now) else { continue }
+            fresh.append(id)
+        }
+        return fresh
     }
 
     /// Approve stays disabled while the offer is expired, a submit is in

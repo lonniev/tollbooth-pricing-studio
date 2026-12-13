@@ -63,6 +63,8 @@ final class WatchApprovalCenter: ObservableObject {
     @Published private(set) var submittingEventId: String?
 
     private var resolved = WatchResolvedEvents()
+    /// Local notifications already posted. A refresh must not post these again.
+    private var notified = WatchNotifiedEvents()
     /// Bumped when the wrist approves, declines, or a submit fails, so a
     /// `GET /pending` that was already in flight cannot overwrite that note.
     private var decisionEpoch = 0
@@ -137,13 +139,14 @@ final class WatchApprovalCenter: ObservableObject {
         }
         let now = Date()
         resolved.prune(now: now)
+        notified.prune(now: now)
         // Merge after the fetches return so an approve that finished while
         // they were in flight is already in `resolved` and cannot come back.
         let owned = WatchApprovalRoster.merge(report.batches, hiding: resolved, now: now)
         let next = classify(owned, identities: identities)
             .filter { !resolved.contains($0.eventId, now: now) }
         items = next
-        postLocalNotifications(for: next)
+        postLocalNotifications(for: next, now: now)
         guard epoch == decisionEpoch else { return }
         outcomeNote = nil
         status = next.isEmpty ? "No Allow Access waiting." : "\(next.count) Allow Access"
@@ -401,9 +404,20 @@ final class WatchApprovalCenter: ObservableObject {
 
     // MARK: - Notifications
 
-    private func postLocalNotifications(for items: [WatchApprovalItem]) {
+    /// Posts a local notification once per `eventId`. Later refreshes of a
+    /// still-pending wrap skip it, so the default sound does not fire again.
+    private func postLocalNotifications(for items: [WatchApprovalItem], now: Date) {
+        let fresh = WatchApprovalRoster.eventIdsToNotify(
+            items.map(\.eventId),
+            alreadyNotified: notified,
+            now: now
+        )
+        guard !fresh.isEmpty else { return }
+        let pending = Dictionary(uniqueKeysWithValues: items.map { ($0.eventId, $0) })
         let center = UNUserNotificationCenter.current()
-        for item in items {
+        for eventId in fresh {
+            guard let item = pending[eventId] else { continue }
+            notified.insert(eventId, now: now)
             let content = UNMutableNotificationContent()
             content.title = "Allow Access"
             content.subtitle = item.operatorName
@@ -421,10 +435,13 @@ final class WatchApprovalCenter: ObservableObject {
         }
     }
 
+    /// Approve and reject both come through here. Drop the row and the local
+    /// notification, delivered or still queued, so the haptic does not linger.
     private func dismiss(_ item: WatchApprovalItem) {
         items.removeAll { $0.eventId == item.eventId || $0.id == item.id }
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [item.notificationID])
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [item.notificationID])
+        let center = UNUserNotificationCenter.current()
+        center.removeDeliveredNotifications(withIdentifiers: [item.notificationID])
+        center.removePendingNotificationRequests(withIdentifiers: [item.notificationID])
     }
 
     // MARK: - Client

@@ -156,6 +156,30 @@ final class WatchApprovalRosterTests: XCTestCase {
         XCTAssertEqual(report.batches.first?.events.map(\.id), ["from-patron"])
     }
 
+    func testASecondRefreshPostsNoNewNotificationForTheSameEvent() {
+        var notified = WatchNotifiedEvents(lifetime: 60)
+        let pending = ["evt-true-flame-24"]
+        let first = WatchApprovalRoster.eventIdsToNotify(pending, alreadyNotified: notified, now: now)
+        XCTAssertEqual(first, pending)
+        for id in first {
+            notified.insert(id, now: now)
+        }
+
+        let second = WatchApprovalRoster.eventIdsToNotify(
+            pending,
+            alreadyNotified: notified,
+            now: now.addingTimeInterval(30)
+        )
+        XCTAssertEqual(second, [], "a later refresh of the same event must not post again")
+
+        let withNew = WatchApprovalRoster.eventIdsToNotify(
+            pending + ["evt-new"],
+            alreadyNotified: notified,
+            now: now.addingTimeInterval(30)
+        )
+        XCTAssertEqual(withNew, ["evt-new"])
+    }
+
     func testPrepareRefusesAnInFlightOrEmptyEventAndEnablesControls() throws {
         XCTAssertThrowsError(try WatchApprovalRoster.prepare(
             eventId: "   ",
