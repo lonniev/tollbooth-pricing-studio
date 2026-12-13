@@ -355,23 +355,14 @@ private final class FakeBridge: WatchIdentityBridge, @unchecked Sendable {
 }
 
 private final class ScriptedTransport: WatchifierHTTPTransport, @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: [URLRequest] = []
+    private(set) var requests: [URLRequest] = []
     var pendingBody = Data("{\"events\":[]}".utf8)
     var publishBody = Data(#"{"ok":true,"event_id":"reply-1","relay":"wss://relay.example"}"#.utf8)
 
-    var requests: [URLRequest] {
-        lock.lock()
-        defer { lock.unlock() }
-        return stored
-    }
-
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        lock.lock()
-        stored.append(request)
         let pendingBody = self.pendingBody
         let publishBody = self.publishBody
-        lock.unlock()
+        requests.append(request)
         let path = request.url?.path ?? ""
         let body: Data
         if path.hasSuffix("/pending") {
