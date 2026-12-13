@@ -16,18 +16,18 @@ final class WatchTrafficGuardTests: XCTestCase {
 
         let leader = Task {
             await guard_.runPending {
-                await counter.increment()
+                counter.increment()
                 await hold.wait()
                 return report
             }
         }
-        guard await waitUntil({ await counter.value >= 1 }) else {
+        guard await waitUntil({ counter.value >= 1 }) else {
             hold.release()
             return XCTFail("the in-flight poll did not start")
         }
         let joiner = Task {
             await guard_.runPending {
-                await counter.increment()
+                counter.increment()
                 await hold.wait()
                 return report
             }
@@ -46,7 +46,7 @@ final class WatchTrafficGuardTests: XCTestCase {
         guard case .shared = second else {
             return XCTFail("the overlapping call must share the in-flight poll, got \(second)")
         }
-        XCTAssertEqual(await counter.value, 1)
+        XCTAssertEqual(counter.value, 1)
     }
 
     func testRapidPendingCallsCannotBurst() async {
@@ -57,28 +57,28 @@ final class WatchTrafficGuardTests: XCTestCase {
 
         for _ in 0..<30 {
             _ = await guard_.runPending {
-                await counter.increment()
+                counter.increment()
                 return report
             }
         }
-        XCTAssertEqual(await counter.value, 1, "thirty back-to-back refreshes are one GET /pending wave")
+        XCTAssertEqual(counter.value, 1, "thirty back-to-back refreshes are one GET /pending wave")
 
         clock.advance(by: 4.5)
         _ = await guard_.runPending {
-            await counter.increment()
+            counter.increment()
             return report
         }
-        XCTAssertEqual(await counter.value, 1, "inside the floor, another refresh still sends nothing")
+        XCTAssertEqual(counter.value, 1, "inside the floor, another refresh still sends nothing")
 
         clock.advance(by: 1)
         let again = await guard_.runPending {
-            await counter.increment()
+            counter.increment()
             return report
         }
         guard case .performed = again else {
             return XCTFail("once the floor has passed, one new poll is allowed, got \(again)")
         }
-        XCTAssertEqual(await counter.value, 2)
+        XCTAssertEqual(counter.value, 2)
     }
 
     func testConcurrentRegisterCallsOfTheSameTokenShareOneFlight() async {
@@ -90,18 +90,18 @@ final class WatchTrafficGuardTests: XCTestCase {
 
         let leader = Task {
             await guard_.runRegister(key: "token") {
-                await counter.increment()
+                counter.increment()
                 await hold.wait()
                 return report
             }
         }
-        guard await waitUntil({ await counter.value >= 1 }) else {
+        guard await waitUntil({ counter.value >= 1 }) else {
             hold.release()
             return XCTFail("the in-flight registration did not start")
         }
         let joiner = Task {
             await guard_.runRegister(key: "token") {
-                await counter.increment()
+                counter.increment()
                 await hold.wait()
                 return report
             }
@@ -118,7 +118,7 @@ final class WatchTrafficGuardTests: XCTestCase {
         guard case .shared = await joiner.value else {
             return XCTFail("expected the overlapping register to share the in-flight post")
         }
-        XCTAssertEqual(await counter.value, 1)
+        XCTAssertEqual(counter.value, 1)
     }
 
     func testSameTokenIsNotRegisteredAgainInsideTheSuccessWindow() async {
@@ -129,32 +129,32 @@ final class WatchTrafficGuardTests: XCTestCase {
 
         for _ in 0..<20 {
             _ = await guard_.runRegister(key: "token") {
-                await counter.increment()
+                counter.increment()
                 return ok
             }
         }
-        XCTAssertEqual(await counter.value, 1)
+        XCTAssertEqual(counter.value, 1)
 
         clock.advance(by: CourierBridgeDoctrine.minimumPendingSpacing + 0.2)
         _ = await guard_.runRegister(key: "token") {
-            await counter.increment()
+            counter.increment()
             return ok
         }
         XCTAssertEqual(
-            await counter.value,
+            counter.value,
             1,
             "the same token stays registered through the short floor; the success window is longer"
         )
 
         clock.advance(by: CourierBridgeDoctrine.minimumRegisterSpacing)
         let again = await guard_.runRegister(key: "token") {
-            await counter.increment()
+            counter.increment()
             return ok
         }
         guard case .performed = again else {
             return XCTFail("after the success window the token may register once more, got \(again)")
         }
-        XCTAssertEqual(await counter.value, 2)
+        XCTAssertEqual(counter.value, 2)
     }
 
     func testADifferentTokenMayRegisterOnceTheFloorPasses() async {
@@ -164,18 +164,18 @@ final class WatchTrafficGuardTests: XCTestCase {
         let ok = WatchApprovalRoster.RegistrationReport(registeredNpubs: ["npub"], failed: [])
 
         _ = await guard_.runRegister(key: "token-a") {
-            await counter.increment()
+            counter.increment()
             return ok
         }
         clock.advance(by: CourierBridgeDoctrine.minimumPendingSpacing + 0.2)
         let rotated = await guard_.runRegister(key: "token-b") {
-            await counter.increment()
+            counter.increment()
             return ok
         }
         guard case .performed = rotated else {
             return XCTFail("a new device token is not the success-window dedup, got \(rotated)")
         }
-        XCTAssertEqual(await counter.value, 2)
+        XCTAssertEqual(counter.value, 2)
     }
 
     func testAFailedRegisterRetriesAfterTheFloorNotImmediately() async {
@@ -194,31 +194,32 @@ final class WatchTrafficGuardTests: XCTestCase {
         )
 
         _ = await guard_.runRegister(key: "token") {
-            await counter.increment()
+            counter.increment()
             return failed
         }
         _ = await guard_.runRegister(key: "token") {
-            await counter.increment()
+            counter.increment()
             return failed
         }
-        XCTAssertEqual(await counter.value, 1)
+        XCTAssertEqual(counter.value, 1)
 
         let delay = await guard_.noteRegisterTransportFailure()
         XCTAssertEqual(delay, CourierBridgeDoctrine.minimumPendingSpacing)
 
         clock.advance(by: CourierBridgeDoctrine.minimumPendingSpacing + 0.2)
         let retry = await guard_.runRegister(key: "token") {
-            await counter.increment()
+            counter.increment()
             return failed
         }
         guard case .performed = retry else {
             return XCTFail("after the floor the failed token may try once more, got \(retry)")
         }
-        XCTAssertEqual(await counter.value, 2)
+        XCTAssertEqual(counter.value, 2)
     }
 
     func testTransportBackoffIsExponentialAndThenStops() async {
-        let guard_ = WatchTrafficGuard(now: { start })
+        let origin = start
+        let guard_ = WatchTrafficGuard(now: { origin })
         var delays: [TimeInterval?] = []
         for _ in 0..<5 {
             delays.append(await guard_.notePendingTransportFailure())
@@ -280,11 +281,20 @@ private final class ManualClock: @unchecked Sendable {
     }
 }
 
-private actor CallCounter {
-    private(set) var value = 0
+private final class CallCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
 
     func increment() {
-        value += 1
+        lock.lock()
+        count += 1
+        lock.unlock()
     }
 }
 
