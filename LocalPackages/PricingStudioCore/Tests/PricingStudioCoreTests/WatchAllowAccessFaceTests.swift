@@ -87,8 +87,13 @@ final class WatchAllowAccessFaceTests: XCTestCase {
             WatchAllowAccessFace.checkingTitle(openingPushedRequest: true),
             WatchAllowAccessFace.openingRequest
         )
+        let opening = [WatchAllowAccessFace.checkingForRequests, WatchAllowAccessFace.openingRequest]
+        let focusSentences = [
+            WatchAllowAccessFace.couldNotLoadRequest,
+            WatchAllowAccessFace.requestNoLongerPending,
+        ]
         for screen in WatchFaceLayout.screens {
-            for sentence in [WatchAllowAccessFace.checkingForRequests, WatchAllowAccessFace.openingRequest] {
+            for sentence in opening {
                 XCTAssertTrue(
                     WatchFaceLayout.fits(sentence, on: screen, scale: WatchFaceLayout.minimumScale, lines: 1),
                     "\(sentence) should fit \(screen.name) on one line at scale \(WatchFaceLayout.minimumScale)"
@@ -98,7 +103,18 @@ final class WatchAllowAccessFaceTests: XCTestCase {
                     "\(sentence) should fit \(screen.name) on two lines"
                 )
             }
+            for sentence in focusSentences {
+                XCTAssertTrue(
+                    WatchFaceLayout.fits(sentence, on: screen, scale: WatchFaceLayout.minimumScale, lines: 2),
+                    "\(sentence) should fit \(screen.name) on two lines at scale \(WatchFaceLayout.minimumScale)"
+                )
+            }
         }
+        XCTAssertEqual(WatchAllowAccessFace.couldNotLoadRequest, "Couldn't load the request")
+        XCTAssertEqual(WatchAllowAccessFace.requestNoLongerPending, "That request is no longer pending")
+        XCTAssertEqual(WatchAllowAccessFace.retry, "Retry")
+        XCTAssertFalse(WatchAllowAccessFace.couldNotLoadRequest.contains("All Clear"))
+        XCTAssertFalse(WatchAllowAccessFace.requestNoLongerPending.contains("All Clear"))
         XCTAssertTrue(WatchAllowAccessFace.isDecision(WatchAllowAccessFace.granted(for: "2 hours")))
         XCTAssertTrue(WatchAllowAccessFace.isDecision(WatchAllowAccessFace.declined))
         XCTAssertFalse(WatchAllowAccessFace.isDecision("Watchifier HTTP 401: bad signature"))

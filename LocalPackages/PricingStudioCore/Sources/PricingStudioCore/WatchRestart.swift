@@ -14,8 +14,12 @@ public struct WatchSessionMemory: Equatable, Sendable {
     public var resolvedEventIds: [String]
     public var identityCount: Int
     public var hasLoadedIdentities: Bool
-    /// True only after a `GET /pending` pass heard back. Restart clears it
-    /// so the face checks again instead of saying All Clear with an empty queue.
+    /// True only after a `GET /pending` pass that is allowed to speak has
+    /// heard back. Restart clears it so the face checks again instead of
+    /// saying All Clear with an empty queue. A pass that started before a
+    /// push, or that spanned a suspension, must not set it. The push itself
+    /// is not in this struct: `WatchPendingFocus` is persisted, and Restart
+    /// keeps an unresolved record.
     public var hasCompletedRefresh: Bool
     public var pairingNeeded: Bool
     public var skippedInvalidCount: Int

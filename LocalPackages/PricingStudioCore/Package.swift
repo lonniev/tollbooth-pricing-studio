@@ -10,7 +10,9 @@ import PackageDescription
 // (WatchApprovalRoster), the Watch poll/register cadence that keeps the
 // wrist from hammering Watchifier (WatchTrafficGuard, one wire for pending,
 // register, and publish, including Restart's cancel that keeps the floor),
-// the pushed-request payload (WatchPushPayload) and the register ledger,
+// the pushed-request payload (WatchPushPayload), the persisted pending-focus
+// state machine (WatchPendingFocus) that remembers why a push just buzzed,
+// and the register ledger,
 // the Watch build line and TestFlight update
 // notice (WatchBuildInfo), screening mismatched npub/nsec pairs
 // (PatronIdentityFilter), Watch face copy (WatchAllowAccessFace), Grant Proxy

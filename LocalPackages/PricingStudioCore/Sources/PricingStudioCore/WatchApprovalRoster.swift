@@ -100,9 +100,10 @@ struct ExpiringEventIds: Equatable, Sendable {
 /// putting the same `eventId` back on the wrist, and it refuses a second
 /// approve of that id while the id is still remembered.
 public struct WatchResolvedEvents: Equatable, Sendable {
-    /// Long enough to cover the refresh that races a successful publish,
-    /// short enough that the set is not a second copy of Watchifier's queue.
-    public static let lifetime: TimeInterval = 15 * 60
+    /// The Watchifier pending TTL. Long enough to cover the refresh that
+    /// races a successful publish, short enough that the set is not a second
+    /// copy of Watchifier's queue.
+    public static let lifetime: TimeInterval = WatchifierPending.ttl
 
     private var ids: ExpiringEventIds
     public var lifetime: TimeInterval { ids.lifetime }
