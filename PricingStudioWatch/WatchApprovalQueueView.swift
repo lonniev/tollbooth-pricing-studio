@@ -1,7 +1,7 @@
 import PricingStudioCore
 import SwiftUI
 
-/// Pending Allow Access only. No DM thread, no traffic list.
+/// Pending proxy grants only. No DM thread, no traffic list.
 struct WatchApprovalQueueView: View {
     @ObservedObject var center: WatchApprovalCenter
 
@@ -13,6 +13,7 @@ struct WatchApprovalQueueView: View {
                 } else if center.items.isEmpty {
                     if !center.hasLoadedIdentities && center.faceNotice == nil && center.outcomeNote == nil {
                         ProgressView()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         empty
                     }
@@ -20,7 +21,11 @@ struct WatchApprovalQueueView: View {
                     list
                 }
             }
-            .navigationTitle("Allow Access")
+            .safeAreaInset(edge: .top, spacing: 4) {
+                WatchGrantProxyTitle()
+                    .background(.background)
+            }
+            .toolbar(.hidden, for: .navigationBar)
         }
         .task { await center.refresh() }
     }
@@ -100,13 +105,14 @@ struct WatchApprovalQueueView: View {
         }
     }
 
-    /// Connected when the last check succeeded. A key problem replaces that line.
-    /// A network failure already explains itself, so it does not also say Connected.
+    /// Connected when the last check succeeded and at least one identity is
+    /// on the wrist. A skipped key stays in diagnostics. A notice already on
+    /// the face explains itself, so this line stays hidden then.
     private var readinessFooter: String? {
-        if center.faceNotice != nil && !center.keysNeedAttention { return nil }
+        if center.faceNotice != nil { return nil }
         return WatchAllowAccessFace.readinessFooter(
             identityCount: center.identityCount,
-            keysNeedAttention: center.keysNeedAttention
+            keysNeedAttention: false
         )
     }
 
@@ -195,7 +201,12 @@ struct WatchApprovalDetailView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .navigationTitle("Allow Access")
+        .safeAreaInset(edge: .top, spacing: 4) {
+            WatchGrantProxyTitle()
+                .background(.background)
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
     }
 
     /// Compact watchOS picker. The choices are the form's own duration
@@ -218,6 +229,20 @@ struct WatchApprovalDetailView: View {
             Text(value.isEmpty ? "—" : value)
                 .font(.footnote)
         }
+    }
+}
+
+/// Screen title, half a line below the watchOS clock. The system navigation
+/// title sits against that clock, so the words live in the view instead.
+private struct WatchGrantProxyTitle: View {
+    var body: some View {
+        Text(WatchAllowAccessFace.screenTitle)
+            .font(.headline)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 8)
+            .padding(.bottom, 2)
+            .padding(.horizontal, 8)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 

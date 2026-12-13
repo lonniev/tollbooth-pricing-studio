@@ -33,7 +33,8 @@ final class WatchAllowAccessFaceTests: XCTestCase {
         let mapped = WatchAllowAccessFace.message(forTechnical: offline.errorDescription ?? "")
         XCTAssertFalse(mapped.contains("offline"))
         XCTAssertFalse(mapped.contains("Internet"))
-        XCTAssertEqual(mapped, "Couldn't reach Allow Access. Your Watch will try again.")
+        XCTAssertEqual(mapped, "Couldn't reach Grant Proxy. Your Watch will try again.")
+        XCTAssertFalse(mapped.contains("Allow Access"))
     }
 
     func testAnyAuthFailureAmongSeveralBecomesAKeyNote() {
@@ -46,7 +47,7 @@ final class WatchAllowAccessFaceTests: XCTestCase {
         XCTAssertTrue(face.contains("saved keys"))
     }
 
-    func testReadinessFooterCountsIdentitiesAndFlagsKeys() {
+    func testReadinessFooterStaysConnectedWhenAKeyWasSkipped() {
         XCTAssertEqual(
             WatchAllowAccessFace.readinessFooter(identityCount: 1, keysNeedAttention: false),
             "Watching 1 identity · Connected"
@@ -55,14 +56,39 @@ final class WatchAllowAccessFaceTests: XCTestCase {
             WatchAllowAccessFace.readinessFooter(identityCount: 2, keysNeedAttention: false),
             "Watching 2 identities · Connected"
         )
+        // A mismatched key beside a working identity is a diagnostic, not a face warning.
         XCTAssertEqual(
             WatchAllowAccessFace.readinessFooter(identityCount: 2, keysNeedAttention: true),
-            "Some saved keys need attention"
+            "Watching 2 identities · Connected"
+        )
+        XCTAssertEqual(
+            WatchAllowAccessFace.readinessFooter(identityCount: 1, keysNeedAttention: true),
+            "Watching 1 identity · Connected"
+        )
+        XCTAssertEqual(
+            WatchAllowAccessFace.readinessFooter(identityCount: 0, keysNeedAttention: true),
+            WatchAllowAccessFace.syncKeysOnPhone
+        )
+        XCTAssertEqual(
+            WatchAllowAccessFace.syncKeysOnPhone,
+            "Open Pricing Studio on iPhone to sync your keys."
         )
         XCTAssertNil(WatchAllowAccessFace.readinessFooter(identityCount: 0, keysNeedAttention: false))
+        XCTAssertEqual(WatchAllowAccessFace.screenTitle, "Grant Proxy?")
+        XCTAssertFalse(WatchAllowAccessFace.screenTitle.contains("Allow Access"))
         XCTAssertEqual(WatchAllowAccessFace.allClearTitle, "All Clear")
         XCTAssertTrue(WatchAllowAccessFace.isDecision(WatchAllowAccessFace.approved))
         XCTAssertTrue(WatchAllowAccessFace.isDecision(WatchAllowAccessFace.rejected))
         XCTAssertFalse(WatchAllowAccessFace.isDecision("Watchifier HTTP 401: bad signature"))
+    }
+
+    func testFailureSentencesUseGrantProxy() {
+        let unread = WatchAllowAccessFace.message(forTechnical: "The payload could not be read")
+        XCTAssertEqual(unread, "The reply from Grant Proxy couldn't be read.")
+        XCTAssertFalse(unread.contains("Allow Access"))
+
+        let down = WatchAllowAccessFace.message(forTechnical: "Watchifier HTTP 500")
+        XCTAssertEqual(down, "Grant Proxy is unavailable right now. Your Watch will try again.")
+        XCTAssertFalse(down.contains("Allow Access"))
     }
 }
