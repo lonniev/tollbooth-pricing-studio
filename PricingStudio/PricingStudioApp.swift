@@ -87,8 +87,8 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = NotificationDelegate.shared
 
-        // Allow Access actions on this iPhone or iPad. The independent Watch
-        // app registers the same category on its own notification center.
+        // Allow Access actions on this iPhone or iPad. The Watch decides on
+        // its Grant Proxy screen and does not register this category.
         // Approvals on Watch suppresses these banners here.
         UNUserNotificationCenter.current().setNotificationCategories([
             ProofApprovalService.makeCategory(),

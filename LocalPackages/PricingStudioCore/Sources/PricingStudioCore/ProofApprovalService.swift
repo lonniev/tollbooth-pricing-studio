@@ -90,6 +90,59 @@ public enum ProofApprovalService {
         return options.first ?? defaultDuration
     }
 
+    /// The duration Grant Proxy opens on. The form's own default wins when
+    /// it names one (the courier approval form defaults to `2h`); otherwise
+    /// `defaultDuration`.
+    public static func initialDuration(for challenge: ProofChallenge) -> String {
+        let options = durationOptions(for: challenge)
+        let formDefault = challenge.payload.form.property(durationKey)?.defaultValue?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let preferred = formDefault.isEmpty ? defaultDuration : formDefault
+        return initialDuration(preferred: preferred, options: options)
+    }
+
+    /// Plain-language label for a `cache_duration` code.
+    ///
+    /// `15m` is "15 min", `2h` is "2 hours", `1d` is "1 day", `30d` is
+    /// "30 days", `90d` is "90 days", `1w` is "1 week". An empty code uses
+    /// `defaultDuration`. A code this does not recognize is returned trimmed,
+    /// so the wrist never invents a unit.
+    public static func durationLabel(for code: String) -> String {
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = trimmed.isEmpty ? defaultDuration : trimmed
+        let lower = source.lowercased()
+        if lower == "unlimited" || lower == "forever" { return "Unlimited" }
+
+        var digits = ""
+        var unit = ""
+        var finishedDigits = false
+        for character in lower {
+            if character.isWhitespace {
+                if !digits.isEmpty { finishedDigits = true }
+                continue
+            }
+            if character.isNumber, !finishedDigits {
+                digits.append(character)
+            } else {
+                finishedDigits = true
+                unit.append(character)
+            }
+        }
+        guard let count = Int(digits), !unit.isEmpty else { return source }
+        switch unit {
+        case "m", "min", "mins", "minute", "minutes":
+            return "\(count) min"
+        case "h", "hr", "hrs", "hour", "hours":
+            return count == 1 ? "1 hour" : "\(count) hours"
+        case "d", "day", "days":
+            return count == 1 ? "1 day" : "\(count) days"
+        case "w", "wk", "wks", "week", "weeks":
+            return count == 1 ? "1 week" : "\(count) weeks"
+        default:
+            return source
+        }
+    }
+
     /// The approval reply with `cache_duration` set to `duration`.
     ///
     /// `buildApprovalReply` is how a reply is first built. The Watch picker

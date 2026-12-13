@@ -1,0 +1,2 @@
+- The Watch decides Grant Proxy on one screen. One pending request opens straight onto operator, reason, and a duration (`15 min`, `2 hours`, `1 day`, and the form's other `cache_duration` values). Nonce, provenance, and the npub stay under Details. Grant and Decline confirm for a few seconds, then the face shows All Clear.
+- The Watch no longer registers an "Approve · 2 hours" notification action or posts a second local banner on top of Watchifier's Grant Proxy alert.

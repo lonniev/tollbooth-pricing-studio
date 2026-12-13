@@ -8,8 +8,9 @@ import PackageDescription
 // Only and Approvals-on-Watch banner suppression), the Watchifier HTTPS client
 // (WatchifierClient), multi-identity Watch registration and pending merge
 // (WatchApprovalRoster), screening mismatched npub/nsec pairs
-// (PatronIdentityFilter) and Watch face copy (WatchAllowAccessFace), the Courier
-// Bridge wake doctrine
+// (PatronIdentityFilter), Watch face copy (WatchAllowAccessFace), Grant Proxy
+// routing and the confirmation hold (WatchRootRouting, WatchOutcomeHold), the
+// Courier Bridge wake doctrine
 // (CourierBridgeDoctrine), content-free wake recognition +
 // device-token registration shape (CourierBridgeWake), live-subscription
 // roster reconciliation (SubscriptionRoster, issue #148), and OpenRouter

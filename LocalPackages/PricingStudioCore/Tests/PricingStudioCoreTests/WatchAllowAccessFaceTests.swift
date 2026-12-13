@@ -77,8 +77,8 @@ final class WatchAllowAccessFaceTests: XCTestCase {
         XCTAssertEqual(WatchAllowAccessFace.screenTitle, "Grant Proxy?")
         XCTAssertFalse(WatchAllowAccessFace.screenTitle.contains("Allow Access"))
         XCTAssertEqual(WatchAllowAccessFace.allClearTitle, "All Clear")
-        XCTAssertTrue(WatchAllowAccessFace.isDecision(WatchAllowAccessFace.approved))
-        XCTAssertTrue(WatchAllowAccessFace.isDecision(WatchAllowAccessFace.rejected))
+        XCTAssertTrue(WatchAllowAccessFace.isDecision(WatchAllowAccessFace.granted(for: "2 hours")))
+        XCTAssertTrue(WatchAllowAccessFace.isDecision(WatchAllowAccessFace.declined))
         XCTAssertFalse(WatchAllowAccessFace.isDecision("Watchifier HTTP 401: bad signature"))
     }
 

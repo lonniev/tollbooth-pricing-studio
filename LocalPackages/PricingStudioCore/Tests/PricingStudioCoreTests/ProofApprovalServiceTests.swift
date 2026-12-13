@@ -117,6 +117,18 @@ final class ProofApprovalServiceTests: XCTestCase {
             ProofApprovalService.initialDuration(preferred: "nope", options: property.examples),
             ProofApprovalService.defaultDuration
         )
+        XCTAssertEqual(ProofApprovalService.initialDuration(for: challenge), "2h")
+    }
+
+    func testInitialDurationFollowsTheFormDefault() throws {
+        let form = try CourierFixtures.text("approval") {
+            CourierFixtures.set(&$0, property: "cache_duration", "default", "15m")
+        }
+        let challenge = try XCTUnwrap(
+            ProofApprovalService.classify(tags: [["form", form]], requestId: requestId)
+        )
+        XCTAssertEqual(ProofApprovalService.durationOptions(for: challenge).first, "15m")
+        XCTAssertEqual(ProofApprovalService.initialDuration(for: challenge), "15m")
     }
 
     func testDurationOptionsFallBackWhenTheFormOffersNone() throws {

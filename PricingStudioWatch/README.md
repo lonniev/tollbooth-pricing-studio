@@ -1,6 +1,6 @@
 # Pricing Studio Watch
 
-Independent watchOS app for Allow Access. It is a target of
+Independent watchOS app for Grant Proxy. It is a target of
 `PricingStudio.xcodeproj` and it is embedded in the iOS app's `Watch`
 folder, so the existing TestFlight pipeline ships both under the one App
 Store Connect record. At runtime it does not depend on the iPhone:
@@ -16,7 +16,7 @@ WebSocket, so ciphertext moves over HTTPS through
 3. Decrypt the kind-1059 wrap on the Watch, classify with `ProofApprovalService`, and check #243 provenance.
 4. Sign the NIP-59 reply on the Watch and `POST /publish`.
 
-The only screen is the Allow Access queue: operator, reason, duration, nonce, and an expiry countdown. Approve uses the notification action with `.authenticationRequired`. Reject is `.destructive` and sends no reply.
+The only screen is Grant Proxy. One pending request opens on the decision itself: operator, reason, and the duration, chosen on that screen (`15 min`, `2 hours`, `1 day`, and the form's other `cache_duration` values, starting from the form's default). Nonce, provenance, and the npub sit under Details. Two or more requests show a queue first. Grant and Decline run on the decision screen. There is no notification action and no second local banner: Watchifier's "Grant Proxy?" alert is the tap that opens this screen. Decline sends no reply.
 
 The iPhone writes the Patron nsec into the shared Keychain group
 `$(AppIdentifierPrefix)com.tollbooth.dpyc.PricingStudio.shared`
