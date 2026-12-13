@@ -206,7 +206,7 @@ final class WatchPendingFocusTests: XCTestCase {
             let step = WatchPendingFocusMachine.reduce(record, .absent, now: pushedAt)
             XCTAssertEqual(step.command, .fetchAfter(delay))
             record = step.record
-            XCTAssertEqual(WatchPendingFocusFace.resolve(record), .opening)
+            XCTAssertEqual(WatchPendingFocusFace.resolve(record, now: pushedAt), .opening)
         }
         let done = WatchPendingFocusMachine.reduce(record, .absent, now: pushedAt)
         XCTAssertEqual(done.record?.attempts, WatchPendingFocusRetry.maxAttempts)
@@ -335,7 +335,7 @@ final class WatchPendingFocusTests: XCTestCase {
         XCTAssertEqual(restarted.record?.attempts, 1, "Restart does not spend an attempt")
         XCTAssertEqual(restarted.record?.receivedAt, pushedAt)
         XCTAssertEqual(restarted.command, .fetchNow)
-        XCTAssertEqual(WatchPendingFocusFace.resolve(restarted.record), .opening)
+        XCTAssertEqual(WatchPendingFocusFace.resolve(restarted.record, now: pushedAt), .opening)
 
         let waiting = WatchPendingFocusMachine.reduce(
             nil,
