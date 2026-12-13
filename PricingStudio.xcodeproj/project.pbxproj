@@ -220,6 +220,7 @@
 		WK0000010000000000000114 /* WatchApprovalQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = WK0000010000000000000014 /* WatchApprovalQueueView.swift */; };
 		WK0000010000000000000115 /* WatchKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = WK0000010000000000000015 /* WatchKeyStore.swift */; };
 		WK0000010000000000000116 /* WatchNIP98.swift in Sources */ = {isa = PBXBuildFile; fileRef = WK0000010000000000000016 /* WatchNIP98.swift */; };
+		WK000001000000000000011B /* WatchBuildCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = WK000001000000000000001B /* WatchBuildCatalog.swift */; };
 		WK0000010000000000000121 /* PricingStudioCore in Frameworks */ = {isa = PBXBuildFile; productRef = WK0000010000000000000141 /* PricingStudioCore */; };
 		WK0000010000000000000122 /* DPYCAuthKit in Frameworks */ = {isa = PBXBuildFile; productRef = WK0000010000000000000142 /* DPYCAuthKit */; };
 		WK0000010000000000000130 /* PricingStudioWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = WK00000100000000000000FF /* PricingStudioWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -483,6 +484,7 @@
 		WK0000010000000000000014 /* WatchApprovalQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchApprovalQueueView.swift; sourceTree = "<group>"; };
 		WK0000010000000000000015 /* WatchKeyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchKeyStore.swift; sourceTree = "<group>"; };
 		WK0000010000000000000016 /* WatchNIP98.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchNIP98.swift; sourceTree = "<group>"; };
+		WK000001000000000000001B /* WatchBuildCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchBuildCatalog.swift; sourceTree = "<group>"; };
 		WK0000010000000000000017 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		WK0000010000000000000018 /* PricingStudioWatch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PricingStudioWatch.entitlements; sourceTree = "<group>"; };
 		WK0000010000000000000019 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
@@ -911,6 +913,7 @@
 				WK0000010000000000000014 /* WatchApprovalQueueView.swift */,
 				WK0000010000000000000015 /* WatchKeyStore.swift */,
 				WK0000010000000000000016 /* WatchNIP98.swift */,
+				WK000001000000000000001B /* WatchBuildCatalog.swift */,
 				WK0000010000000000000017 /* Info.plist */,
 				WK0000010000000000000018 /* PricingStudioWatch.entitlements */,
 				WK0000010000000000000019 /* README.md */,
@@ -1012,6 +1015,7 @@
 				WK000001000000000000003B /* Sources */,
 				WK000001000000000000003A /* Frameworks */,
 				WK000001000000000000003C /* Resources */,
+				WK0000010000000000000EE1 /* Stamp Git Commit */,
 			);
 			buildRules = (
 			);
@@ -1141,6 +1145,22 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "echo \"Build ${CURRENT_PROJECT_VERSION} (${MARKETING_VERSION}) — $(date '+%Y-%m-%d %H:%M:%S %Z')\" > \"${SRCROOT}/PricingStudio/BuildTimestamp.txt\"\n";
+		};
+		WK0000010000000000000EE1 /* Stamp Git Commit */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Stamp Git Commit";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(WRAPPER_NAME)/GitCommit.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "dest=\"${TARGET_BUILD_DIR}/${WRAPPER_NAME}/GitCommit.txt\"\nmkdir -p \"$(dirname \"$dest\")\"\nraw=\"${GIT_COMMIT:-${GITHUB_SHA:-}}\"\ncommit=$(printf '%s' \"$raw\" | tr 'A-F' 'a-f' | tr -cd '0-9a-f' | cut -c1-7)\ncase \"$commit\" in\n  [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;\n  *) commit=\"\" ;;\nesac\nprintf '%s' \"$commit\" > \"$dest\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -1372,6 +1392,7 @@
 				WK0000010000000000000114 /* WatchApprovalQueueView.swift in Sources */,
 				WK0000010000000000000115 /* WatchKeyStore.swift in Sources */,
 				WK0000010000000000000116 /* WatchNIP98.swift in Sources */,
+				WK000001000000000000011B /* WatchBuildCatalog.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
