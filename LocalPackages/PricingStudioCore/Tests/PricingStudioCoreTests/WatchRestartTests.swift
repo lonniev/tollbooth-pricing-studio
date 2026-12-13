@@ -111,11 +111,12 @@ final class WatchRestartTests: XCTestCase {
         let counter = CallCounter()
         let ok = WatchApprovalRoster.RegistrationReport(registeredNpubs: ["npub"], failed: [])
 
-        guard case .performed = await guard_.runRegister(key: "token") {
+        let first = await guard_.runRegister(key: "token") {
             counter.increment()
             return ok
-        } else {
-            return XCTFail("the first registration should send")
+        }
+        guard case .performed = first else {
+            return XCTFail("the first registration should send, got \(first)")
         }
 
         await guard_.cancelInFlight()
@@ -150,7 +151,8 @@ final class WatchRestartTests: XCTestCase {
     }
 
     func testCancelInFlightDoesNotResetTransportBackoff() async {
-        let guard_ = WatchTrafficGuard(now: { start })
+        let origin = start
+        let guard_ = WatchTrafficGuard(now: { origin })
         let first = await guard_.notePendingTransportFailure()
         await guard_.cancelInFlight()
         let second = await guard_.notePendingTransportFailure()
@@ -172,9 +174,10 @@ final class WatchRestartTests: XCTestCase {
             ),
             .none
         )
+        let suppressed = WatchCadenceOutcome<WatchApprovalRoster.PollReport>.suppressed(retryAfter: 3.5)
         XCTAssertEqual(
             WatchRestartScheduling.followUp(
-                .suppressed(retryAfter: 3.5),
+                suppressed,
                 ifSharedWait: CourierBridgeDoctrine.minimumPendingSpacing
             ),
             .retryAfter(3.5)

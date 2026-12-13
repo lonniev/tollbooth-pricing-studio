@@ -281,8 +281,9 @@ final class WatchApprovalCenter: ObservableObject {
         let epoch = decisionEpoch
         submittingEventId = item.eventId
         defer {
-            guard approveToken == token, submittingEventId == item.eventId else { return }
-            submittingEventId = nil
+            if approveToken == token, submittingEventId == item.eventId {
+                submittingEventId = nil
+            }
         }
         do {
             let wrap = try WatchReplySigner.giftWrap(
@@ -739,7 +740,7 @@ final class WatchApprovalCenter: ObservableObject {
         retryWhenSpacingAllows = false
         guard case .retryAfter(let delay) = WatchRestartScheduling.followUp(
             outcome,
-            ifSharedWait: WatchTrafficPolicy.standard.minimumPendingSpacing
+            ifSharedWait: WatchTrafficPolicy.standard.minimumPendingInterval
         ) else { return }
         schedulePollRetry(after: delay)
     }
@@ -751,7 +752,7 @@ final class WatchApprovalCenter: ObservableObject {
         retryRegisterWhenSpacingAllows = false
         guard case .retryAfter(let delay) = WatchRestartScheduling.followUp(
             outcome,
-            ifSharedWait: WatchTrafficPolicy.standard.minimumRegisterSpacing
+            ifSharedWait: WatchTrafficPolicy.standard.minimumRegisterInterval
         ) else { return }
         scheduleRegisterRetry(after: delay)
     }
