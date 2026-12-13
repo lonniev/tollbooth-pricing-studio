@@ -6,8 +6,9 @@ import PackageDescription
 // Secure-Courier request forms (CourierForm, CourierPayload), npub-proof approval classification
 // (ProofApprovalService), proof provenance, notification prefs (including Approvals
 // Only and Approvals-on-Watch banner suppression), the Watchifier HTTPS client
-// (WatchifierClient), the Courier
-// Bridge wake doctrine (CourierBridgeDoctrine), content-free wake recognition +
+// (WatchifierClient), multi-identity Watch registration and pending merge
+// (WatchApprovalRoster), the Courier Bridge wake doctrine
+// (CourierBridgeDoctrine), content-free wake recognition +
 // device-token registration shape (CourierBridgeWake), live-subscription
 // roster reconciliation (SubscriptionRoster, issue #148), and OpenRouter
 // per-role model selection + request building (ModelRole / OpenRouterRequestBuilder,

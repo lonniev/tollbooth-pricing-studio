@@ -1,0 +1,1 @@
+- The Watch registers and polls every Keychain identity, so an Allow Access request for a Patron key other than the first one still reaches the wrist. Approving signs the reply with that same key and sends Watchifier the pending event id to clear, so the request is not offered again. The approval screen lets you choose how long to remember the proof.

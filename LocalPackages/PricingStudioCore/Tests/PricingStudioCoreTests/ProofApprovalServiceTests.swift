@@ -96,6 +96,60 @@ final class ProofApprovalServiceTests: XCTestCase {
         XCTAssertEqual(reply["cache_duration"], "30d")
     }
 
+    func testDurationOptionsComeFromTheForm() throws {
+        let challenge = try XCTUnwrap(
+            ProofApprovalService.classify(tags: try tags("approval"), requestId: requestId)
+        )
+        let property = try XCTUnwrap(challenge.payload.form.property(ProofApprovalService.durationKey))
+        XCTAssertEqual(ProofApprovalService.durationOptions(for: challenge), property.examples)
+        XCTAssertEqual(ProofApprovalService.durationOptions(for: challenge), ["2h", "1d", "1w", "30d"])
+        XCTAssertEqual(ProofApprovalService.durationTitle(for: challenge), property.title)
+        XCTAssertEqual(ProofApprovalService.durationTitle(for: challenge), "Remember for")
+        XCTAssertEqual(
+            ProofApprovalService.initialDuration(preferred: "2h", options: property.examples),
+            ProofApprovalService.defaultDuration
+        )
+        XCTAssertEqual(
+            ProofApprovalService.initialDuration(preferred: "1w", options: property.examples),
+            "1w"
+        )
+        XCTAssertEqual(
+            ProofApprovalService.initialDuration(preferred: "nope", options: property.examples),
+            ProofApprovalService.defaultDuration
+        )
+    }
+
+    func testDurationOptionsFallBackWhenTheFormOffersNone() throws {
+        let form = try CourierFixtures.text("approval") {
+            CourierFixtures.set(&$0, property: "cache_duration", "examples", [String]())
+            CourierFixtures.set(&$0, property: "cache_duration", "default", "")
+        }
+        let challenge = try XCTUnwrap(
+            ProofApprovalService.classify(tags: [["form", form]], requestId: requestId)
+        )
+        XCTAssertEqual(
+            ProofApprovalService.durationOptions(for: challenge),
+            [ProofApprovalService.defaultDuration]
+        )
+    }
+
+    func testApplyingDurationRewritesOnlyTheDuration() throws {
+        let challenge = try XCTUnwrap(
+            ProofApprovalService.classify(tags: try tags("approval"), requestId: requestId)
+        )
+        let built = ProofApprovalService.buildApprovalReply(challenge)
+        let rewritten = ProofApprovalService.applying(duration: "1w", to: built)
+        let reply = try CourierFixtures.object(rewritten)
+        XCTAssertEqual(reply["cache_duration"], "1w")
+        XCTAssertEqual(reply["confirm"], "approved")
+        XCTAssertEqual(reply["nonce"], token)
+        XCTAssertEqual(reply["rendezvous_relay"], relay)
+        XCTAssertEqual(
+            ProofApprovalService.applying(duration: "  ", to: built),
+            built
+        )
+    }
+
     // MARK: - userInfo Codec
 
     func testApprovalRequestRoundTrip() {

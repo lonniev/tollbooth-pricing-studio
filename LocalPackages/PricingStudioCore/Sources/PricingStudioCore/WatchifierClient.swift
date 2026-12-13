@@ -52,6 +52,7 @@ public struct WatchifierPublishReceipt: Equatable, Sendable, Decodable {
 public enum WatchifierClientError: Error, Equatable, Sendable, LocalizedError {
     case invalidDeviceToken
     case invalidSignedEvent
+    case missingResolveEventId
     case signerFailed(String)
     case transport(String)
     case http(status: Int, code: String?, message: String)
@@ -63,6 +64,8 @@ public enum WatchifierClientError: Error, Equatable, Sendable, LocalizedError {
             return "The APNs device token was rejected."
         case .invalidSignedEvent:
             return "The signed event was not a JSON object."
+        case .missingResolveEventId:
+            return "Watchifier needs the pending event id to clear the request."
         case .signerFailed(let message):
             return message
         case .transport(let message):
@@ -193,18 +196,27 @@ public struct WatchifierClient: Sendable {
     }
 
     /// `POST /publish` — submit an already-signed event to one relay.
+    ///
+    /// `resolveEventId` is the pending wrap's event id, the key
+    /// tollbooth-watchifier deletes from `pending:`. The hub reads
+    /// `resolve_event_id` or `resolveEventId` as that string. A boolean does
+    /// not match the key, so the wrap stays pending and the Watch offers it again.
     public func publish(
         signedEventJSON: Data,
         relayURL: URL,
-        resolveEventId: Bool
+        resolveEventId: String
     ) async throws -> WatchifierPublishReceipt {
         guard let event = try? JSONSerialization.jsonObject(with: signedEventJSON) as? [String: Any] else {
             throw WatchifierClientError.invalidSignedEvent
         }
+        let resolveId = resolveEventId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !resolveId.isEmpty else {
+            throw WatchifierClientError.missingResolveEventId
+        }
         let payload: [String: Any] = [
             "event": event,
             "relay": relayURL.absoluteString,
-            "resolve_event_id": resolveEventId,
+            "resolve_event_id": resolveId,
         ]
         guard JSONSerialization.isValidJSONObject(payload),
               let body = try? JSONSerialization.data(withJSONObject: payload) else {
