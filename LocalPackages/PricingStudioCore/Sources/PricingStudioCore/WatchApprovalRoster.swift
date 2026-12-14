@@ -305,30 +305,32 @@ public enum WatchApprovalRoster {
         var cancelled = 0
         let interruptToken = interrupt.value()
         let pending = bridges.filter { !covered.contains($0.npub) }
-        for (index, bridge) in leadingFirst(pending, npub: leadingNpub).enumerated() {
-            if halt.isStopped { break }
-            if honorsInterrupt, interrupt.value() != interruptToken { break }
+        // `break` inside the switch only leaves the switch. The label is
+        // what stops the pass after a second cancel.
+        pass: for (index, bridge) in leadingFirst(pending, npub: leadingNpub).enumerated() {
+            if halt.isStopped { break pass }
+            if honorsInterrupt, interrupt.value() != interruptToken { break pass }
             if Task.isCancelled {
                 cancelled += 1
-                break
+                break pass
             }
             guard await continuePass(index: index, spacing: spacing, sleep: sleep) else {
                 cancelled += 1
-                break
+                break pass
             }
-            if halt.isStopped { break }
-            if honorsInterrupt, interrupt.value() != interruptToken { break }
+            if halt.isStopped { break pass }
+            if honorsInterrupt, interrupt.value() != interruptToken { break pass }
             switch await fetchAllowingOneResume(bridge) {
             case .events(let events):
                 let batch = Batch(ownerNpub: bridge.npub, events: events)
                 batches.append(batch)
                 await onBatch?(batch)
-                if halt.isStopped { break }
+                if halt.isStopped { break pass }
             case .failure(let failure):
                 failed.append(failure)
             case .stopCancelled:
                 cancelled += 1
-                break
+                break pass
             }
         }
         return PollReport(batches: batches, failed: failed, cancelledCount: cancelled)
