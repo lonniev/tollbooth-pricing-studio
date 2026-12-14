@@ -12,7 +12,8 @@ import PackageDescription
 // register, and publish, including Restart's cancel that keeps the floor),
 // the pushed-request payload (WatchPushPayload), the persisted pending-focus
 // state machine (WatchPendingFocus) that remembers why a push just buzzed,
-// and the register ledger,
+// the roster walk that resumes uncovered keys and spaces full passes
+// (WatchRosterCadence), and the register ledger,
 // the Watch build line and TestFlight update
 // notice (WatchBuildInfo), screening mismatched npub/nsec pairs
 // (PatronIdentityFilter), Watch face copy (WatchAllowAccessFace), Grant Proxy

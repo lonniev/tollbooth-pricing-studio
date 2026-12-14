@@ -119,10 +119,27 @@ public actor WatchTrafficGuard {
     /// Overlapping callers await the same detached task. A call that arrives
     /// after that task finishes, and before `minimumPendingInterval`, does
     /// not start another.
+    ///
+    /// `preemptRoster` cancels that in-flight roster pass and waits until it
+    /// has left the wire. The caller then starts its own `GET /pending`.
+    /// A push tap uses this so the recipient is not queued behind the pass
+    /// watchOS just resumed. `bypassFloor` lets that one call start inside
+    /// the anti-burst gap. The call after it is suppressed again.
+    /// `cancelInFlight` does not bypass the floor: Restart still waits.
     public func runPending(
+        preemptRoster: Bool = false,
+        bypassFloor: Bool = false,
         _ operation: @escaping @Sendable () async -> WatchApprovalRoster.PollReport
     ) async -> WatchCadenceOutcome<WatchApprovalRoster.PollReport> {
         pendingArrivals += 1
+        var skipFloor = bypassFloor
+        if preemptRoster, pendingFlight != nil {
+            pendingFlight?.cancel()
+            skipFloor = true
+            while pendingFlight != nil {
+                await waitForIdleWire()
+            }
+        }
         while true {
             if let flight = pendingFlight {
                 let value = await flight.value
@@ -133,9 +150,10 @@ public actor WatchTrafficGuard {
                 continue
             }
             let current = now()
-            if let retryAfter = spacingBlocks(policy.minimumPendingInterval, since: lastPendingFinished, at: current) {
+            if !skipFloor, let retryAfter = spacingBlocks(policy.minimumPendingInterval, since: lastPendingFinished, at: current) {
                 return .suppressed(retryAfter: retryAfter)
             }
+            skipFloor = false
             let task = Task.detached { await operation() }
             pendingFlight = task
             let value = await task.value

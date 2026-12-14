@@ -272,48 +272,103 @@ public enum WatchApprovalRoster {
         return RegistrationReport(registeredNpubs: registered, failed: failed, cancelledCount: cancelled)
     }
 
-    /// `GET /pending` for every bridge. One failure does not skip the rest.
-    /// A cancelled call is counted apart from `failed`, so it cannot become
-    /// the outage sentence.
+    /// `GET /pending` for every bridge that is not in `covered`. One failure
+    /// does not skip the rest. A cancelled call is counted apart from `failed`,
+    /// so it cannot become the outage sentence.
     ///
-    /// `leadingNpub` is fetched first. `onBatch` runs as soon as that identity
-    /// answers, before the gap and the rest of the roster, so a pushed
-    /// request can reach the face without waiting out every other key.
-    /// `spacing` is the gap before each call after the first. Cancelling this
-    /// task stops the pass: identities not started are not fetched.
+    /// A cancellation that is not this task ending is the suspension case:
+    /// watchOS cancelled the `URLSession` and then resumed this task. That key
+    /// is fetched once more. A second cancel stops the pass, so the key is
+    /// not skipped and the pass does not spin. The caller leaves it uncovered
+    /// and the resume fetches it. Cancelling this task still stops before the
+    /// next identity, with no retry.
+    ///
+    /// `leadingNpub` is fetched first among the keys still to do. `onBatch`
+    /// runs as soon as that identity answers, before the gap and the rest.
+    /// `halt` and `interrupt` stop the pass before the next identity. The
+    /// focused fetch passes `honorsInterrupt: false` so the tap that bumped
+    /// the interrupt does not cancel its own `GET /pending`.
+    /// `spacing` is the gap before each call after the first.
     public static func poll<Bridge: WatchIdentityBridge>(
         _ bridges: [Bridge],
         leadingNpub: String? = nil,
         spacing: TimeInterval = CourierBridgeDoctrine.rosterRequestSpacing,
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
+        covered: Set<String> = [],
+        halt: WatchRosterHalt = WatchRosterHalt(),
+        interrupt: WatchPassInterrupt = .shared,
+        honorsInterrupt: Bool = true,
         onBatch: (@Sendable (Batch) async -> Void)? = nil
     ) async -> PollReport {
         var batches: [Batch] = []
         var failed: [IdentityFailure] = []
         var cancelled = 0
-        for (index, bridge) in leadingFirst(bridges, npub: leadingNpub).enumerated() {
+        let interruptToken = interrupt.value()
+        let pending = bridges.filter { !covered.contains($0.npub) }
+        for (index, bridge) in leadingFirst(pending, npub: leadingNpub).enumerated() {
+            if halt.isStopped { break }
+            if honorsInterrupt, interrupt.value() != interruptToken { break }
+            if Task.isCancelled {
+                cancelled += 1
+                break
+            }
             guard await continuePass(index: index, spacing: spacing, sleep: sleep) else {
                 cancelled += 1
                 break
             }
-            do {
-                let events = try await bridge.fetchPending()
+            if halt.isStopped { break }
+            if honorsInterrupt, interrupt.value() != interruptToken { break }
+            switch await fetchAllowingOneResume(bridge) {
+            case .events(let events):
                 let batch = Batch(ownerNpub: bridge.npub, events: events)
                 batches.append(batch)
                 await onBatch?(batch)
-            } catch {
-                switch WatchWireFault.classify(error) {
-                case .cancelled:
-                    cancelled += 1
-                    if Task.isCancelled { break }
-                case .transient(let message):
-                    failed.append(IdentityFailure(npub: bridge.npub, message: message, kind: .transient))
-                case .terminal(let message):
-                    failed.append(IdentityFailure(npub: bridge.npub, message: message, kind: .terminal))
-                }
+                if halt.isStopped { break }
+            case .failure(let failure):
+                failed.append(failure)
+            case .stopCancelled:
+                cancelled += 1
+                break
             }
         }
         return PollReport(batches: batches, failed: failed, cancelledCount: cancelled)
+    }
+
+    private enum FetchStep {
+        case events([WatchifierWrappedEvent])
+        case failure(IdentityFailure)
+        case stopCancelled
+    }
+
+    /// One identity. A live task whose request was cancelled tries that
+    /// identity once more. The task itself being cancelled does not.
+    private static func fetchAllowingOneResume<Bridge: WatchIdentityBridge>(
+        _ bridge: Bridge
+    ) async -> FetchStep {
+        do {
+            return .events(try await bridge.fetchPending())
+        } catch {
+            if case .cancelled = WatchWireFault.classify(error) {
+                if Task.isCancelled { return .stopCancelled }
+                do {
+                    return .events(try await bridge.fetchPending())
+                } catch {
+                    return step(for: error, npub: bridge.npub)
+                }
+            }
+            return step(for: error, npub: bridge.npub)
+        }
+    }
+
+    private static func step(for error: Error, npub: String) -> FetchStep {
+        switch WatchWireFault.classify(error) {
+        case .cancelled:
+            return .stopCancelled
+        case .transient(let message):
+            return .failure(IdentityFailure(npub: npub, message: message, kind: .transient))
+        case .terminal(let message):
+            return .failure(IdentityFailure(npub: npub, message: message, kind: .terminal))
+        }
     }
 
     /// `npub` moves to the front when it is in the list. An unknown npub

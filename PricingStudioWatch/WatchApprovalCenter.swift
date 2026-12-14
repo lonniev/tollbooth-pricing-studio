@@ -133,6 +133,16 @@ final class WatchApprovalCenter: ObservableObject {
     private var focusedGeneration = 0
     private var expiryTask: Task<Void, Never>?
     private var goneBrief: Task<Void, Never>?
+    /// Keys this process has already fetched in the current roster walk.
+    private var rosterCoverage = WatchRosterCoverage()
+    /// Full-pass spacing, the decision cooldown, and whether a pass is in flight.
+    private var rosterCadence = WatchRosterCadence()
+    /// True while this center is inside a roster `runPending`. A second trigger shares.
+    private var rosterInFlight = false
+    /// True while the recipient `GET /pending` is the call this center is making.
+    private var focusFetchActive = false
+    /// The roster pass that should stop once the pushed event is on the face.
+    private var passHalt = WatchRosterHalt()
 
     private init() {
         let running = WatchBundleBuild.current()
@@ -170,23 +180,37 @@ final class WatchApprovalCenter: ObservableObject {
 
     /// Content-free Courier Bridge wake, or an APNs alert that brought the app up.
     func refreshFromWake(_ userInfo: [AnyHashable: Any]) async {
-        notePush(userInfo)
-        let woke = CourierBridgeWake.isContentFreeWake(userInfo) || userInfo["aps"] != nil || pendingFocus != nil
-        guard woke else { return }
-        await refresh()
+        let woke = CourierBridgeWake.isContentFreeWake(userInfo) || userInfo["aps"] != nil
+        guard woke || WatchPushPayload.target(in: userInfo) != nil else { return }
+        await openFromNotification(target: WatchPushPayload.target(in: userInfo))
     }
 
     /// A tap, after `dpyc` has already been read off the non-Sendable payload.
     /// Nil is an old server: refresh, and do not pretend a request was named.
     /// The record is written before this awaits. The delegate also writes it
-    /// before the hop, so a suspension in between still has the push on disk.
+    /// before the hop, and bumps `WatchPassInterrupt` so the resumed roster
+    /// pass does not start another identity while this hop is waiting.
+    ///
+    /// A named recipient is one `GET /pending` for that key. The in-flight
+    /// roster pass is cancelled first. It is not resumed, and it is not
+    /// reordered in place: that pass already captured its order.
     func openFromNotification(target: WatchPushTarget?) async {
         if let target {
-            remember(target)
+            remember(target, scheduleFetch: false)
         } else {
             adoptStoredFocus()
         }
-        await refresh()
+        switch WatchApprovalTiming.onPushTap(hasRecipient: pendingFocus != nil) {
+        case .focusedFetch:
+            let roster = WatchKeyStore.loadRoster()
+            if roster.identities.isEmpty {
+                showEmpty(roster)
+            } else {
+                await performFocusedFetch(roster: roster, preemptRoster: true, bypassFloor: true)
+            }
+        case .roster:
+            await refresh()
+        }
         if pendingFocus?.defersRegistration != true {
             await registerStoredToken()
         }
@@ -209,32 +233,32 @@ final class WatchApprovalCenter: ObservableObject {
         ))
     }
 
-    /// Remember a `dpyc` target. A push without one leaves the current focus
-    /// alone: the wake and the tap can arrive as two calls, and only one of
-    /// them has to carry the key. Old servers send no key, and this does nothing.
-    private func notePush(_ userInfo: [AnyHashable: Any]) {
-        guard let target = WatchPushPayload.target(in: userInfo) else { return }
-        remember(target)
-    }
-
     /// Synchronous. Adopts the record the delegate wrote, then promotes it
     /// once keys are on the wrist. A second delivery of the same id does not
     /// reset the attempt budget.
-    private func remember(_ target: WatchPushTarget) {
+    ///
+    /// `scheduleFetch` is false when the caller is about to preempt the
+    /// roster and fetch. Scheduling here would set `focusedWait` and make
+    /// that caller return without sending.
+    private func remember(_ target: WatchPushTarget, scheduleFetch: Bool) {
         adoptStoredFocus()
+        rosterCadence.decidedAt = nil
         let keysLoaded = !WatchKeyStore.loadRoster().identities.isEmpty
         let now = Date()
         assign(\.opensPushedRequest, true)
-        applyFocus(WatchPendingFocusMachine.reduce(
-            pendingFocus,
-            .receive(
-                eventId: target.eventId,
-                recipient: target.recipient,
-                at: now,
-                keysLoaded: keysLoaded
+        applyFocus(
+            WatchPendingFocusMachine.reduce(
+                pendingFocus,
+                .receive(
+                    eventId: target.eventId,
+                    recipient: target.recipient,
+                    at: now,
+                    keysLoaded: keysLoaded
+                ),
+                now: now
             ),
-            now: now
-        ))
+            schedule: scheduleFetch
+        )
     }
 
     /// The leading identity answered. If it is the pushed request, put that
@@ -262,11 +286,16 @@ final class WatchApprovalCenter: ObservableObject {
         assign(\.hasLoadedIdentities, true)
         assign(\.hasCompletedRefresh, true)
         applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .found, now: now))
+        if WatchApprovalTiming.stopRosterWhenEventFound {
+            passHalt.stop()
+        }
     }
 
     /// Polite poll while Grant Proxy is on screen. The view's `.task` owns
     /// this loop. Wakes and `applicationDidBecomeActive` call `refresh()`
-    /// once; the guard drops them when this loop already polled.
+    /// once. Both go through `WatchRosterCadence`, so a tick does not start
+    /// a full pass while one is in flight, inside the foreground interval,
+    /// or only partway through the roster.
     func maintainWhileActive() async {
         foregroundGeneration += 1
         let generation = foregroundGeneration
@@ -274,11 +303,24 @@ final class WatchApprovalCenter: ObservableObject {
         // delay Grant Proxy, and `shouldCheck` makes the later passes free.
         await refresh()
         await considerUpdateCheck()
-        let spacing = WatchTrafficPolicy.standard.foregroundInterval
         while !Task.isCancelled, generation == foregroundGeneration {
-            try? await Task.sleep(for: .seconds(spacing))
+            let wireFinished = rosterCadence.lastWireFinishedAt
+            switch cadenceAction() {
+            case .wait(let remaining):
+                try? await Task.sleep(for: .seconds(max(remaining, 0.5)))
+            case .pausedForApproval:
+                try? await Task.sleep(for: .seconds(WatchRosterCadence.fullPassInterval))
+            case .shareInFlight:
+                try? await Task.sleep(for: .seconds(WatchRosterCadence.burstFloor))
+            case .startFullPass, .resumeRemaining:
+                await refresh()
+                // A suppressed ask did not move the wire. Sleep the floor
+                // instead of asking again on the next turn of this loop.
+                if rosterCadence.lastWireFinishedAt == wireFinished, !rosterInFlight, !focusFetchActive {
+                    try? await Task.sleep(for: .seconds(WatchRosterCadence.burstFloor))
+                }
+            }
             if Task.isCancelled || generation != foregroundGeneration { return }
-            await refresh()
             await considerUpdateCheck()
         }
     }
@@ -370,6 +412,7 @@ final class WatchApprovalCenter: ObservableObject {
     }
 
     func refresh() async {
+        if focusFetchActive { return }
         adoptStoredFocus()
         expireFocusIfNeeded()
         let roster = WatchKeyStore.loadRoster()
@@ -380,14 +423,20 @@ final class WatchApprovalCenter: ObservableObject {
         }
         if shouldFocusFetch {
             // A retry is already armed. Starting another here would spend an
-            // attempt inside the backoff, or join the roster pass and treat
-            // its answer as this identity's.
-            if focusedWait == nil {
-                await performFocusedFetch(roster: roster)
-            }
+            // attempt inside the backoff. The armed fetch preempts a roster
+            // pass; this one does not start a second.
+            guard focusedWait == nil else { return }
+            await performFocusedFetch(roster: roster, preemptRoster: true, bypassFloor: false)
             return
         }
-        await performRosterPass(roster: roster)
+        switch cadenceAction() {
+        case .startFullPass:
+            await performRosterPass(roster: roster, fullReset: true)
+        case .resumeRemaining:
+            await performRosterPass(roster: roster, fullReset: false)
+        case .shareInFlight, .pausedForApproval, .wait:
+            return
+        }
     }
 
     @discardableResult
@@ -456,6 +505,7 @@ final class WatchApprovalCenter: ObservableObject {
             resolved.insert(item.eventId, now: Date())
             dismiss(item)
             resolveFocus(item.eventId)
+            rosterCadence.decidedAt = Date()
             let chosenCode = chosen.trimmingCharacters(in: .whitespacesAndNewlines)
             let code = chosenCode.isEmpty ? ProofApprovalService.defaultDuration : chosenCode
             noteDecision(WatchAllowAccessFace.granted(for: ProofApprovalService.durationLabel(for: code)))
@@ -481,6 +531,7 @@ final class WatchApprovalCenter: ObservableObject {
         resolved.insert(item.eventId, now: Date())
         dismiss(item)
         resolveFocus(item.eventId)
+        rosterCadence.decidedAt = Date()
         noteDecision(WatchAllowAccessFace.declined)
     }
 
@@ -744,20 +795,24 @@ final class WatchApprovalCenter: ObservableObject {
         // holds the answer it fetched then. It must not settle, clear the
         // record, or become All Clear. The focused fetch owns that request.
         guard effect.maySetCompletedRefresh else {
-            if shouldFocusFetch, focusedWait == nil {
+            if shouldFocusFetch, focusedWait == nil, !focusFetchActive {
                 scheduleFocusedFetch(after: 0)
             }
             return
         }
         assign(\.pairingNeeded, false)
-        if let next = WatchPollPresentation.replacementItems(
+        // A pass that stopped early must not replace the queue with the keys
+        // it happened to finish. The pushed row was already inserted.
+        if rosterCoverage.isComplete, let next = WatchPollPresentation.replacementItems(
             successfulKeyCount: report.batches.count,
             merged: mergedItems(report, roster: roster)
         ) {
             assign(\.items, next)
         }
         if report.batches.count > 0 {
-            assign(\.hasCompletedRefresh, true)
+            if rosterCoverage.isComplete {
+                assign(\.hasCompletedRefresh, true)
+            }
             if let focus = pendingFocus, focus.isUnresolved || focus.state == .presented {
                 let named = report.batches.contains { batch in
                     batch.events.contains { WatchPushPayload.sameEvent($0.id, focus.eventId) }
@@ -767,7 +822,7 @@ final class WatchApprovalCenter: ObservableObject {
                 } else if named, focus.isUnresolved {
                     // The wrap was in the 200 and did not become a row.
                     applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .decryptFailed, now: Date()))
-                } else if shouldFocusFetch, focusedWait == nil {
+                } else if shouldFocusFetch, focusedWait == nil, !focusFetchActive {
                     // This pass was allowed to settle and still did not hold
                     // the named request. Ask that identity on its own.
                     scheduleFocusedFetch(after: 0)
@@ -791,7 +846,11 @@ final class WatchApprovalCenter: ObservableObject {
                 loadedItemCount: items.count
             ))
         }
-        await schedule(follow, poll: true)
+        if approvalIsOnScreen || focusFetchActive || shouldFocusFetch {
+            cancelPollRetry()
+        } else {
+            await schedule(follow, poll: true)
+        }
     }
 
     /// Events from keys that answered. A key that failed or was cancelled
@@ -941,7 +1000,12 @@ final class WatchApprovalCenter: ObservableObject {
         assign(\.hasLoadedIdentities, cleared.hasLoadedIdentities)
         assign(\.hasCompletedRefresh, cleared.hasCompletedRefresh)
         // `pendingFocus` is not session memory. Restart keeps an unresolved
-        // record and asks for it again.
+        // record and asks for it again. The roster walk starts over: Restart
+        // is a fresh ask, not a resume of the pass it just cancelled.
+        rosterCadence.decidedAt = nil
+        rosterCadence.lastFullPassFinishedAt = nil
+        rosterCadence.lastWireFinishedAt = nil
+        rosterCoverage = WatchRosterCoverage()
     }
 
     private func armPollRetry(_ outcome: WatchCadenceOutcome<WatchApprovalRoster.PollReport>) {
@@ -966,22 +1030,29 @@ final class WatchApprovalCenter: ObservableObject {
         scheduleRegisterRetry(after: delay)
     }
 
-    /// `GET /pending` for every identity. The stamp is taken when the guard
-    /// actually starts the pass, which is the moment the first request may leave.
-    private func performRosterPass(roster: WatchKeyStore.Roster) async {
-        let refs = roster.identities.map {
-            WatchIdentityRef(npub: $0.npub, publicKeyHex: $0.publicKeyHex)
-        }
-        let leading = WatchRecipientMatch.npub(matching: pendingFocus?.recipient, in: refs)
+    /// `GET /pending` for identities this walk has not fetched yet.
+    ///
+    /// `fullReset` starts at the top. A resume passes `covered` through so
+    /// the interrupted key is next and keys already fetched are not repeated.
+    /// The stamp is taken when the guard actually starts the pass.
+    private func performRosterPass(roster: WatchKeyStore.Roster, fullReset: Bool) async {
+        if rosterInFlight || focusFetchActive { return }
+        rosterInFlight = true
+        defer { rosterInFlight = false }
         let bridges = bridges(for: roster.identities)
+        let order = roster.identities.map(\.npub)
         let epoch = decisionEpoch
+        let halt = WatchRosterHalt()
         let outcome = await traffic.runPending {
-            let startedAt = Date()
-            await MainActor.run {
-                WatchApprovalCenter.shared.notePass(startedAt: startedAt, kind: .roster)
+            if Task.isCancelled {
+                return WatchApprovalRoster.PollReport(batches: [], failed: [], cancelledCount: 1)
             }
-            return await WatchApprovalRoster.poll(bridges, leadingNpub: leading, onBatch: { batch in
+            let covered: Set<String> = await MainActor.run {
+                WatchApprovalCenter.shared.beginRosterWalk(fullReset: fullReset, order: order, halt: halt)
+            }
+            return await WatchApprovalRoster.poll(bridges, covered: covered, halt: halt, onBatch: { batch in
                 await MainActor.run {
+                    WatchApprovalCenter.shared.noteCovered(batch.ownerNpub)
                     WatchApprovalCenter.shared.integratePriorityBatch(batch, epoch: epoch)
                 }
             })
@@ -990,21 +1061,24 @@ final class WatchApprovalCenter: ObservableObject {
         // the same screen again is what made watchOS resign active and
         // start the next poll. A poll that started before Restart lost the
         // epoch race and must not publish either. A `.shared` roster answer
-        // is not the focused fetch: that path re-arms itself.
+        // is not the focused fetch: that path pre-empts instead of re-arming.
         switch outcome {
         case .performed(let report):
+            noteWireFinished()
             guard epoch == decisionEpoch else { return }
             armPollRetry(outcome)
             adopt(roster)
             await applyPoll(report, roster: roster, epoch: epoch)
         case .suppressed(let retryAfter):
-            if shouldFocusFetch {
+            if shouldFocusFetch, !focusFetchActive {
                 scheduleFocusedFetch(after: retryAfter)
+            } else if !rosterCoverage.isComplete, !shouldFocusFetch, !approvalIsOnScreen {
+                schedulePollRetry(after: retryAfter)
             }
             armPollRetry(outcome)
         case .shared:
-            if shouldFocusFetch, passKind != .focused {
-                scheduleFocusedFetch(after: CourierBridgeDoctrine.minimumPendingSpacing)
+            if shouldFocusFetch, passKind != .focused, focusedWait == nil, !focusFetchActive {
+                scheduleFocusedFetch(after: 0)
             }
             armPollRetry(outcome)
         }
@@ -1012,7 +1086,19 @@ final class WatchApprovalCenter: ObservableObject {
 
     /// One identity: the push's recipient. `.shared` and `.suppressed` do not
     /// count as an attempt and do not read the roster pass's answer.
-    private func performFocusedFetch(roster: WatchKeyStore.Roster) async {
+    ///
+    /// `preemptRoster` cancels the pass watchOS resumed. `bypassFloor` is the
+    /// tap: that one GET is not held for the anti-burst gap the cancelled
+    /// pass just recorded. The fetch does not honor `WatchPassInterrupt`,
+    /// because the tap bumped it to stop the roster.
+    private func performFocusedFetch(
+        roster: WatchKeyStore.Roster,
+        preemptRoster: Bool,
+        bypassFloor: Bool
+    ) async {
+        guard !focusFetchActive else { return }
+        focusFetchActive = true
+        defer { focusFetchActive = false }
         let epoch = decisionEpoch
         if pendingFocus?.state == .awaitingKeys {
             applyFocus(
@@ -1020,11 +1106,17 @@ final class WatchApprovalCenter: ObservableObject {
                 schedule: false
             )
         } else if pendingFocus?.state == .presented {
+            let showing = pendingFocus.map { focus in
+                items.contains { WatchPushPayload.sameEvent($0.eventId, focus.eventId) }
+            } ?? false
             // The row is gone. This fetch opens that same request again.
-            applyFocus(
-                WatchPendingFocusMachine.reduce(pendingFocus, .restart(keysLoaded: true), now: Date()),
-                schedule: false
-            )
+            // A row that is already on screen is the decision; do not fetch it again.
+            if !showing {
+                applyFocus(
+                    WatchPendingFocusMachine.reduce(pendingFocus, .restart(keysLoaded: true), now: Date()),
+                    schedule: false
+                )
+            }
         }
         guard shouldFocusFetch, epoch == decisionEpoch else { return }
         guard let focus = pendingFocus else { return }
@@ -1036,14 +1128,18 @@ final class WatchApprovalCenter: ObservableObject {
             applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .keysMissing, now: Date()))
             return
         }
+        if !rosterCoverage.order.contains(npub) {
+            rosterCoverage.rebase(order: roster.identities.map(\.npub))
+        }
         let bridges = bridges(for: [identity])
-        let outcome = await traffic.runPending {
+        let outcome = await traffic.runPending(preemptRoster: preemptRoster, bypassFloor: bypassFloor) {
             let startedAt = Date()
             await MainActor.run {
                 WatchApprovalCenter.shared.notePass(startedAt: startedAt, kind: .focused)
             }
-            return await WatchApprovalRoster.poll(bridges, onBatch: { batch in
+            return await WatchApprovalRoster.poll(bridges, honorsInterrupt: false, onBatch: { batch in
                 await MainActor.run {
+                    WatchApprovalCenter.shared.noteCovered(batch.ownerNpub)
                     WatchApprovalCenter.shared.integratePriorityBatch(batch, epoch: epoch)
                 }
             })
@@ -1060,6 +1156,7 @@ final class WatchApprovalCenter: ObservableObject {
         ) {
         case .apply:
             if case .performed(let report) = outcome {
+                noteWireFinished()
                 handleFocused(report, roster: roster, epoch: epoch)
             }
         case .rearm(let delay):
@@ -1129,6 +1226,45 @@ final class WatchApprovalCenter: ObservableObject {
             return !items.contains { WatchPushPayload.sameEvent($0.eventId, focus.eventId) }
         case .idle, .confirmedGone, .failed:
             return false
+        }
+    }
+
+    private func cadenceAction(now: Date = Date()) -> WatchRosterAction {
+        rosterCadence.inFlight = rosterInFlight || focusFetchActive
+        rosterCadence.coverageComplete = rosterCoverage.isComplete
+        rosterCadence.approvalOnScreen = approvalIsOnScreen
+        return rosterCadence.action(now: now)
+    }
+
+    /// The decision is on screen. One pending request is that screen. A queue
+    /// shows it only while the push is still open.
+    private var approvalIsOnScreen: Bool {
+        guard let focus = pendingFocus, focus.state == .presented else { return false }
+        guard items.contains(where: { WatchPushPayload.sameEvent($0.eventId, focus.eventId) }) else { return false }
+        if items.count >= 2 { return opensPushedRequest }
+        return true
+    }
+
+    private func beginRosterWalk(fullReset: Bool, order: [String], halt: WatchRosterHalt) -> Set<String> {
+        notePass(startedAt: Date(), kind: .roster)
+        passHalt = halt
+        if fullReset {
+            rosterCoverage.reset(order: order)
+        } else {
+            rosterCoverage.rebase(order: order)
+        }
+        return rosterCoverage.covered
+    }
+
+    private func noteCovered(_ npub: String) {
+        rosterCoverage.noteCovered(npub)
+    }
+
+    private func noteWireFinished() {
+        let now = Date()
+        rosterCadence.lastWireFinishedAt = now
+        if rosterCoverage.isComplete {
+            rosterCadence.lastFullPassFinishedAt = now
         }
     }
 
@@ -1216,7 +1352,11 @@ final class WatchApprovalCenter: ObservableObject {
                 self.showEmpty(roster)
                 return
             }
-            await self.performFocusedFetch(roster: roster)
+            await self.performFocusedFetch(
+                roster: roster,
+                preemptRoster: true,
+                bypassFloor: delay == 0
+            )
         }
     }
 

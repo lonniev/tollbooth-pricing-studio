@@ -159,17 +159,23 @@ final class WatchApprovalRosterTests: XCTestCase {
         XCTAssertEqual(report.failed.first?.kind, .terminal)
     }
 
-    func testCancelledFetchIsNotAFailureAndTheOtherKeyIsKept() async {
-        let cancelled = FakeBridge(npub: firstNpub)
+    func testCancelledFetchIsNotAFailureAndStopsBeforeSkippingAhead() async {
+        // Pinned first against the old loop, which counted the cancel and
+        // then fetched the next key. A suspension resumes that task with
+        // Task.isCancelled still false, so the interrupted key was skipped.
+        let earlier = FakeBridge(npub: firstNpub)
+        earlier.pending = [wrap(id: "from-first")]
+        let cancelled = FakeBridge(npub: patronNpub)
         cancelled.fetchError = URLError(.cancelled)
-        let ok = FakeBridge(npub: patronNpub)
-        ok.pending = [wrap(id: "from-patron")]
+        let later = FakeBridge(npub: "npub1later-key")
+        later.pending = [wrap(id: "from-later")]
 
-        let report = await WatchApprovalRoster.poll([cancelled, ok], spacing: 0)
+        let report = await WatchApprovalRoster.poll([earlier, cancelled, later], spacing: 0)
         XCTAssertTrue(report.failed.isEmpty, "cancellation must not be a failure the face can show")
         XCTAssertEqual(report.cancelledCount, 1)
-        XCTAssertEqual(report.batches.map(\.ownerNpub), [patronNpub])
-        XCTAssertEqual(report.batches.first?.events.map(\.id), ["from-patron"])
+        XCTAssertEqual(cancelled.fetchCount, 2, "the interrupted key is tried again, not dropped")
+        XCTAssertEqual(report.batches.map(\.ownerNpub), [firstNpub])
+        XCTAssertEqual(later.fetchCount, 0, "a second cancel stops the pass instead of skipping the key")
         XCTAssertEqual(
             WatchPollPresentation.faceUpdate(
                 failed: report.failed.map(\.fault),
@@ -182,6 +188,78 @@ final class WatchApprovalRosterTests: XCTestCase {
             WatchPollPresentation.replacementItems(successfulKeyCount: 0, merged: ["loaded"]),
             "a poll with no successful key must not replace items already on the wrist"
         )
+    }
+
+    func testAOneTimeCancellationIsRetriedAndTheKeyIsNotSkipped() async {
+        let first = OnceBridge(npub: "npub1a", results: [.success([wrap(id: "a")])])
+        let interrupted = OnceBridge(
+            npub: "npub1b",
+            results: [.failure(URLError(.cancelled)), .success([wrap(id: "b")])]
+        )
+        let last = OnceBridge(npub: "npub1c", results: [.success([wrap(id: "c")])])
+        let report = await WatchApprovalRoster.poll([first, interrupted, last], spacing: 0)
+        XCTAssertEqual(report.batches.map(\.ownerNpub), ["npub1a", "npub1b", "npub1c"])
+        XCTAssertEqual(report.batches.map { $0.events.map(\.id) }, [["a"], ["b"], ["c"]])
+        XCTAssertEqual(first.fetches, 1)
+        XCTAssertEqual(interrupted.fetches, 2)
+        XCTAssertEqual(last.fetches, 1)
+        XCTAssertEqual(report.cancelledCount, 0)
+        XCTAssertTrue(report.failed.isEmpty)
+    }
+
+    func testResumeFetchesOnlyUncoveredKeysAndIncludesTheInterruptedOne() async {
+        let order = ["npub1a", "npub1b", "npub1c", "npub1d"]
+        var coverage = WatchRosterCoverage(order: order)
+        coverage.noteCovered("npub1a")
+        coverage.noteCovered("npub1b")
+        XCTAssertEqual(coverage.remaining, ["npub1c", "npub1d"])
+        XCTAssertEqual(
+            WatchApprovalTiming.resumeOrder(roster: order, covered: coverage.covered),
+            ["npub1c", "npub1d"]
+        )
+
+        let bridges = order.map { OnceBridge(npub: $0, results: [.success([wrap(id: $0)])]) }
+        let report = await WatchApprovalRoster.poll(bridges, spacing: 0, covered: coverage.covered)
+        XCTAssertEqual(report.batches.map(\.ownerNpub), ["npub1c", "npub1d"])
+        XCTAssertEqual(bridges[0].fetches, 0)
+        XCTAssertEqual(bridges[1].fetches, 0)
+        XCTAssertEqual(bridges[2].fetches, 1)
+        XCTAssertEqual(bridges[3].fetches, 1)
+    }
+
+    func testHaltAfterTheMatchingBatchDoesNotFetchTheRest() async {
+        let halt = WatchRosterHalt()
+        let first = OnceBridge(npub: "npub1a", results: [.success([wrap(id: "a")])])
+        let match = OnceBridge(npub: "npub1b", results: [.success([wrap(id: "pushed")])])
+        let later = OnceBridge(npub: "npub1c", results: [.success([wrap(id: "c")])])
+        let report = await WatchApprovalRoster.poll(
+            [first, match, later],
+            spacing: 0,
+            halt: halt,
+            onBatch: { batch in
+                if batch.events.contains(where: { $0.id == "pushed" }) {
+                    halt.stop()
+                }
+            }
+        )
+        XCTAssertEqual(report.batches.map(\.ownerNpub), ["npub1a", "npub1b"])
+        XCTAssertEqual(later.fetches, 0)
+        XCTAssertTrue(WatchApprovalTiming.stopRosterWhenEventFound)
+    }
+
+    func testInterruptStopsThePassBeforeTheNextKey() async {
+        let interrupt = WatchPassInterrupt()
+        let first = InterruptOnFetch(npub: "npub1a", interrupt: interrupt)
+        let second = InterruptOnFetch(npub: "npub1b", interrupt: interrupt)
+        let report = await WatchApprovalRoster.poll(
+            [first, second],
+            spacing: 0,
+            interrupt: interrupt
+        )
+        XCTAssertEqual(first.fetches, 1)
+        XCTAssertEqual(second.fetches, 0)
+        XCTAssertTrue(report.failed.isEmpty)
+        XCTAssertEqual(report.batches.map(\.ownerNpub), ["npub1a"])
     }
 
     func testCancellationErrorIsNotAFailure() async {
@@ -377,6 +455,87 @@ final class WatchApprovalRosterTests: XCTestCase {
     }
 }
 
+private struct ScriptedAttempt {
+    var error: Error?
+    var events: [WatchifierWrappedEvent]
+
+    static func success(_ events: [WatchifierWrappedEvent]) -> ScriptedAttempt {
+        ScriptedAttempt(error: nil, events: events)
+    }
+
+    static func failure(_ error: Error) -> ScriptedAttempt {
+        ScriptedAttempt(error: error, events: [])
+    }
+}
+
+private final class OnceBridge: WatchIdentityBridge, @unchecked Sendable {
+    let npub: String
+    var attempts: [ScriptedAttempt]
+    var fetches = 0
+
+    init(npub: String, results: [ScriptedAttempt]) {
+        self.npub = npub
+        self.attempts = results
+    }
+
+    func register(
+        deviceToken: String,
+        environment: WatchifierEnvironment,
+        bundleId: String,
+        relays: [URL]
+    ) async throws {}
+
+    func fetchPending() async throws -> [WatchifierWrappedEvent] {
+        let index = min(fetches, max(attempts.count - 1, 0))
+        fetches += 1
+        let attempt = attempts[index]
+        if let error = attempt.error { throw error }
+        return attempt.events
+    }
+
+    func publish(
+        signedEventJSON: Data,
+        relayURL: URL,
+        resolveEventId: String
+    ) async throws -> WatchifierPublishReceipt {
+        WatchifierPublishReceipt(ok: true, eventId: resolveEventId, relay: relayURL.absoluteString)
+    }
+}
+
+private final class InterruptOnFetch: WatchIdentityBridge, @unchecked Sendable {
+    let npub: String
+    let interrupt: WatchPassInterrupt
+    var fetches = 0
+
+    init(npub: String, interrupt: WatchPassInterrupt) {
+        self.npub = npub
+        self.interrupt = interrupt
+    }
+
+    func register(
+        deviceToken: String,
+        environment: WatchifierEnvironment,
+        bundleId: String,
+        relays: [URL]
+    ) async throws {}
+
+    func fetchPending() async throws -> [WatchifierWrappedEvent] {
+        fetches += 1
+        if npub == "npub1a" {
+            interrupt.cancelRosterPass()
+        }
+        return []
+    }
+
+    func publish(
+        signedEventJSON: Data,
+        relayURL: URL,
+        resolveEventId: String
+    ) async throws -> WatchifierPublishReceipt {
+        WatchifierPublishReceipt(ok: true, eventId: resolveEventId, relay: relayURL.absoluteString)
+    }
+}
+
 private struct Down: Error, LocalizedError {
     var errorDescription: String? { "bridge down" }
 }
@@ -384,6 +543,7 @@ private struct Down: Error, LocalizedError {
 private final class FakeBridge: WatchIdentityBridge, @unchecked Sendable {
     let npub: String
     var registerCount = 0
+    var fetchCount = 0
     var pending: [WatchifierWrappedEvent] = []
     var registerError: Error?
     var fetchError: Error?
@@ -403,6 +563,7 @@ private final class FakeBridge: WatchIdentityBridge, @unchecked Sendable {
     }
 
     func fetchPending() async throws -> [WatchifierWrappedEvent] {
+        fetchCount += 1
         if let fetchError { throw fetchError }
         return pending
     }
