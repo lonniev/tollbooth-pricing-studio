@@ -104,12 +104,14 @@ public struct WatchRosterCadence: Equatable, Sendable {
         }
         if inFlight { return .shareInFlight }
         if !coverageComplete {
-            if let remaining = remaining(Self.burstFloor, since: lastWireFinishedAt, now: now) {
+            if let finished = lastWireFinishedAt,
+               let remaining = remaining(Self.burstFloor, since: finished, now: now) {
                 return .wait(remaining)
             }
             return .resumeRemaining
         }
-        if let remaining = remaining(Self.fullPassInterval, since: lastFullPassFinishedAt, now: now) {
+        if let finished = lastFullPassFinishedAt,
+           let remaining = remaining(Self.fullPassInterval, since: finished, now: now) {
             return .wait(remaining)
         }
         return .startFullPass
