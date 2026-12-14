@@ -81,6 +81,77 @@ final class WatchTrafficGuardTests: XCTestCase {
         XCTAssertEqual(counter.value, 2)
     }
 
+    func testPreemptingTheRosterFetchesInsideTheFloor() async {
+        let clock = ManualClock(start)
+        let guard_ = WatchTrafficGuard(now: { clock.now })
+        let counter = CallCounter()
+        let hold = Hold()
+        let report = WatchApprovalRoster.PollReport(batches: [], failed: [])
+
+        let leader = Task {
+            await guard_.runPending {
+                counter.increment()
+                await withTaskCancellationHandler {
+                    await hold.wait()
+                } onCancel: {
+                    hold.release()
+                }
+                return report
+            }
+        }
+        guard await waitUntil({ counter.value >= 1 }) else {
+            hold.release()
+            return XCTFail("the roster pass did not start")
+        }
+        let tapped = await guard_.runPending(preemptRoster: true, bypassFloor: true) {
+            counter.increment()
+            return report
+        }
+        guard case .performed = await leader.value else {
+            return XCTFail("the cancelled roster pass must finish")
+        }
+        guard case .performed = tapped else {
+            return XCTFail("the tap must perform its own GET, not share the resumed roster, got \(tapped)")
+        }
+        XCTAssertEqual(counter.value, 2, "the recipient fetch is a new call, not the roster's")
+
+        let third = await guard_.runPending {
+            counter.increment()
+            return report
+        }
+        guard case .suppressed = third else {
+            return XCTFail("preempt does not open the floor for the next caller, got \(third)")
+        }
+        XCTAssertEqual(counter.value, 2)
+    }
+
+    func testATapWithNoInFlightRosterStillBypassesTheFloorOnce() async {
+        let clock = ManualClock(start)
+        let guard_ = WatchTrafficGuard(now: { clock.now })
+        let counter = CallCounter()
+        let report = WatchApprovalRoster.PollReport(batches: [], failed: [])
+        _ = await guard_.runPending {
+            counter.increment()
+            return report
+        }
+        let tapped = await guard_.runPending(preemptRoster: true, bypassFloor: true) {
+            counter.increment()
+            return report
+        }
+        guard case .performed = tapped else {
+            return XCTFail("a tap inside the floor still fetches the recipient, got \(tapped)")
+        }
+        XCTAssertEqual(counter.value, 2)
+        let next = await guard_.runPending {
+            counter.increment()
+            return report
+        }
+        guard case .suppressed = next else {
+            return XCTFail("only the tap skips the floor, got \(next)")
+        }
+        XCTAssertEqual(counter.value, 2)
+    }
+
     func testConcurrentRegisterCallsOfTheSameTokenShareOneFlight() async {
         let clock = ManualClock(start)
         let guard_ = WatchTrafficGuard(now: { clock.now })

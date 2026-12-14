@@ -30,9 +30,12 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
     }
 
     func applicationDidBecomeActive() {
-        // One-shot. The open face already polls on its own cadence, and
-        // `refresh()` shares that in-flight call instead of starting another.
+        // One-shot. The foreground loop already polls. `refresh()` asks the
+        // same cadence, so becoming active does not start a second full pass.
+        // Yield once so a notification tap queued in the same wake can record
+        // the recipient and stop the roster before this refresh walks keys.
         Task { @MainActor in
+            await Task.yield()
             await WatchApprovalCenter.shared.refresh()
         }
     }
@@ -53,6 +56,10 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
         _ userInfo: [AnyHashable: Any],
         fetchCompletionHandler completionHandler: @escaping (WKBackgroundFetchResult) -> Void
     ) {
+        // Before the hop, and before the resumed roster task can start the
+        // next identity. The pass captured its order when it began; it will
+        // not become recipient-first. Stop it, then fetch that one key.
+        WatchPassInterrupt.shared.cancelRosterPass()
         // Persist before the hop. A suspension after this returns still has
         // the push, and the in-flight roster pass cannot forget it.
         let target = WatchPushPayload.target(in: userInfo)
@@ -77,6 +84,9 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
+        // Same stop as the remote-notification path. A tap resumes the
+        // process, and the suspended roster task runs as soon as it does.
+        WatchPassInterrupt.shared.cancelRosterPass()
         // Parse here. `userInfo` is not Sendable, and this method is
         // nonisolated, so the main-actor hop only carries the parsed target.
         let target = WatchPushPayload.target(in: response.notification.request.content.userInfo)

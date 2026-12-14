@@ -12,7 +12,7 @@ WebSocket, so ciphertext moves over HTTPS through
 [tollbooth-watchifier](https://github.com/lonniev/tollbooth-watchifier):
 
 1. Register the APNs token (`POST /register`) with a NIP-98 header signed by the Patron key. A token and identity that succeeded in the last day are not posted again.
-2. On a push, or when the app is open, `GET /pending`. A push that carries `dpyc` (`eventId`, `recipient`) is written down before any network call and fetched for that recipient alone. The face says "Opening the request…" until that request is on screen. A roster pass that started earlier, or that was suspended, cannot answer All Clear for it. All Clear is only a completed check that found nothing, and only when no push is still unresolved.
+2. On a push, or when the app is open, `GET /pending`. A push that carries `dpyc` (`eventId`, `recipient`) is written down before any network call. The tap stops a roster pass that was already walking, including one watchOS had suspended, and fetches that recipient alone. The face says "Opening the request…" until that request is on screen. The roster does not keep walking while the approval is up, and it waits out the foreground interval after Grant or Decline. An interrupted pass continues at the key it did not finish. The open face does not start a second full pass from the top inside that interval. All Clear is only a completed check that found nothing, and only when no push is still unresolved.
 3. Decrypt the kind-1059 wrap on the Watch, classify with `ProofApprovalService`, and check #243 provenance.
 4. Sign the NIP-59 reply on the Watch and `POST /publish`.
 
