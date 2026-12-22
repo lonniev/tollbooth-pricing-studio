@@ -15,7 +15,7 @@ final class PatronDetailPresentationTests: XCTestCase {
             timeZone: calendar.timeZone
         )
 
-        XCTAssertEqual(caption, "Created: 05/17/2026 11:04 EDT")
+        XCTAssertEqual(caption, "Created: 05/17 2026 11:04 EDT")
     }
 
     func testCreatedCaptionUsesStandardTimeAbbreviationOutsideDST() throws {
@@ -30,7 +30,7 @@ final class PatronDetailPresentationTests: XCTestCase {
             timeZone: calendar.timeZone
         )
 
-        XCTAssertEqual(caption, "Created: 01/03/2026 09:05 EST")
+        XCTAssertEqual(caption, "Created: 01/03 2026 09:05 EST")
     }
 
     func testIdentityLineOmitsParentheticalWhenNip05IsMissing() {
