@@ -143,6 +143,51 @@ final class NWCCatalogTests: XCTestCase {
         )
         XCTAssertThrowsError(try catalog.entries(forPatron: patronA))
     }
+
+    /// Pins the public list shape the Agentic Pay sync will later send:
+    /// ids and names only. The connection string stays in the store.
+    func testListedEntriesCarryIdAndNameWithoutTheConnectionString() async throws {
+        let (catalog, store, log) = catalog()
+        let uri = try NWCFixtures.uri()
+        let entry = try await catalog.add(patronNpub: patronA, name: "Agent wallet", connectionURI: uri)
+
+        let listed = try catalog.entries(forPatron: patronA)
+        XCTAssertEqual(listed.map(\.id), [entry.id])
+        XCTAssertEqual(listed.map(\.name), ["Agent wallet"])
+        let encoded = try JSONEncoder().encode(listed)
+        let json = String(data: encoded, encoding: .utf8) ?? ""
+        XCTAssertFalse(json.contains(uri))
+        XCTAssertFalse(json.contains(NWCFixtures.clientSecret))
+        XCTAssertFalse(json.contains("nostr+walletconnect"))
+        XCTAssertEqual(store.storedURI(patronNpub: patronA, entryId: entry.id), uri)
+        XCTAssertFalse(log.joined.contains(uri))
+        XCTAssertFalse(log.joined.contains(NWCFixtures.clientSecret))
+    }
+
+    func testRenameKeepsTheStoredConnectionString() async throws {
+        let store = InMemoryNWCStore()
+        let (catalog, _, log) = catalog(store: store)
+        let uri = try NWCFixtures.uri()
+        let entry = try await catalog.add(patronNpub: patronA, name: "Original", connectionURI: uri)
+
+        let renamed = try catalog.rename(patronNpub: patronA, entryId: entry.id, name: "Renamed")
+        XCTAssertEqual(renamed.id, entry.id)
+        XCTAssertEqual(renamed.name, "Renamed")
+        XCTAssertEqual(store.storedURI(patronNpub: patronA, entryId: entry.id), uri)
+        XCTAssertFalse(log.joined.contains(uri))
+        XCTAssertFalse(log.joined.contains(NWCFixtures.clientSecret))
+    }
+
+    func testRemoveDeletesTheConnectionStringWithTheEntry() async throws {
+        let store = InMemoryNWCStore()
+        let (catalog, _, _) = catalog(store: store)
+        let uri = try NWCFixtures.uri()
+        let entry = try await catalog.add(patronNpub: patronA, name: "Drop", connectionURI: uri)
+
+        try catalog.remove(patronNpub: patronA, entryId: entry.id)
+        XCTAssertTrue(try catalog.entries(forPatron: patronA).isEmpty)
+        XCTAssertNil(store.storedURI(patronNpub: patronA, entryId: entry.id))
+    }
 }
 
 final class FailingSaveNWCStore: NWCStore, @unchecked Sendable {

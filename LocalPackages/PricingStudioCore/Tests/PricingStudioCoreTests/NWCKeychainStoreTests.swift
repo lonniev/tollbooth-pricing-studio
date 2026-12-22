@@ -90,6 +90,36 @@ final class NWCKeychainStoreTests: XCTestCase {
         XCTAssertFalse(store.isPresentInSharedWatchGroup(patronNpub: patronA, entryId: entry.id))
     }
 
+    func testRenameUpdatesTheNameAndKeepsTheConnectionString() throws {
+        let uri = try NWCFixtures.uri()
+        var entry = NWCEntry(patronNpub: patronA, name: "Original")
+        try store.save(entry: entry, connectionURI: uri)
+
+        entry.name = "Renamed"
+        try store.save(entry: entry, connectionURI: uri)
+
+        XCTAssertEqual(try store.list(patronNpub: patronA).map(\.name), ["Renamed"])
+        XCTAssertEqual(try store.record(patronNpub: patronA, entryId: entry.id)?.connectionURI, uri)
+        let attrs = try XCTUnwrap(store.itemAttributes(patronNpub: patronA, entryId: entry.id))
+        XCTAssertEqual((attrs[kSecAttrSynchronizable as String] as? NSNumber)?.boolValue, true)
+        XCTAssertEqual(
+            attrs[kSecAttrAccessible as String] as? String,
+            kSecAttrAccessibleAfterFirstUnlock as String
+        )
+        XCTAssertFalse(store.isPresentInSharedWatchGroup(patronNpub: patronA, entryId: entry.id))
+    }
+
+    func testDeleteRemovesTheStoredConnectionString() throws {
+        let uri = try NWCFixtures.uri()
+        let entry = NWCEntry(patronNpub: patronA, name: "Drop")
+        try store.save(entry: entry, connectionURI: uri)
+        try store.delete(patronNpub: patronA, entryId: entry.id)
+
+        XCTAssertNil(try store.record(patronNpub: patronA, entryId: entry.id))
+        XCTAssertTrue(try store.list(patronNpub: patronA).isEmpty)
+        XCTAssertNil(store.itemAttributes(patronNpub: patronA, entryId: entry.id))
+    }
+
     func testFailedSynchronizableSaveDoesNotRetryWithoutSync() throws {
         fake.failNextAdd = errSecMissingEntitlement
         let entry = NWCEntry(patronNpub: patronA, name: "Synced")
