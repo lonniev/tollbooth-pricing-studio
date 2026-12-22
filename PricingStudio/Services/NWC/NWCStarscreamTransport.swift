@@ -131,11 +131,25 @@ enum NWCAppClient {
         NWCCatalog(
             store: NWCKeychainStore(),
             client: NWCClient(makeTransport: { NWCStarscreamTransport() }),
-            log: { detail in
-                Task { @MainActor in
-                    TrafficLogger.shared.log(.inbound, label: "NWC", detail: detail)
-                }
-            }
+            log: log
         )
+    }
+
+    static func directory() -> NWCDirectorySync {
+        NWCDirectorySync(
+            store: NWCKeychainStore(),
+            client: MCPNWCDirectoryClient(),
+            log: log
+        )
+    }
+
+    static func pendingUpload(patronNpub: String) -> Bool {
+        NWCDirectoryPendingStore().isPending(patronNpub: patronNpub)
+    }
+
+    private static let log: @Sendable (String) -> Void = { detail in
+        Task { @MainActor in
+            TrafficLogger.shared.log(.inbound, label: "NWC", detail: detail)
+        }
     }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import MCP
+import PricingStudioCore
 
 actor MCPService {
 
@@ -2798,5 +2799,72 @@ extension MCPService {
         }
         let data = try JSONSerialization.data(withJSONObject: row)
         return try JSONDecoder().decode(Coupon.self, from: data)
+    }
+}
+
+// MARK: - Agentic Pay NWC directory
+
+extension MCPService {
+
+    /// Lists this patron's NWC ids and names on Agentic Pay, plus ids the
+    /// frontend removed. The request is signed as the patron.
+    func callListNWCEntries(patronNpub: String) async throws -> String {
+        try await callNWCDirectoryTool(
+            toolName: NWCDirectoryPayload.listTool,
+            patronNpub: patronNpub,
+            arguments: ["npub": .string(patronNpub)],
+            logDetail: "list ids and names for \(patronNpub.prefix(12))…"
+        )
+    }
+
+    /// Uploads the patron's current NWC ids and names. Arguments carry no
+    /// connection string.
+    func callSyncNWCEntries(patronNpub: String, entries: [NWCDirectoryEntry]) async throws -> String {
+        let encoded = try NWCDirectoryPayload.syncJSON(patronNpub: patronNpub, entries: entries)
+        try NWCDirectoryPayload.rejectConnectionMaterial(encoded)
+        let rows: [Value] = entries.map { entry in
+            .object([
+                "id": .string(entry.id),
+                "name": .string(entry.name),
+            ])
+        }
+        let names = entries.map(\.name).joined(separator: ", ")
+        return try await callNWCDirectoryTool(
+            toolName: NWCDirectoryPayload.syncTool,
+            patronNpub: patronNpub,
+            arguments: [
+                "npub": .string(patronNpub),
+                "entries": .array(rows),
+            ],
+            logDetail: "sync \(entries.count) ids and names: \(names)"
+        )
+    }
+
+    private func callNWCDirectoryTool(
+        toolName: String,
+        patronNpub: String,
+        arguments: [String: Value],
+        logDetail: String
+    ) async throws -> String {
+        let endpointURL = NWCDirectoryPayload.endpoint
+        await traffic(
+            .outbound,
+            label: "NWC directory",
+            detail: NWCLogRedaction.redact("\(toolName) \(logDetail)")
+        )
+        let text = try await _connectAndCall(
+            endpointURL: endpointURL,
+            toolName: toolName,
+            arguments: arguments,
+            as: .npub(patronNpub)
+        )
+        if NWCDirectoryPayload.containsConnectionMaterial(text) {
+            await traffic(.error, label: "NWC directory", detail: "Response contained connection material and was discarded")
+            throw MCPError.toolCallFailed("Agentic Pay returned connection material")
+        }
+        let redacted = NWCLogRedaction.redact(text)
+        await traffic(.inbound, label: "NWC directory", detail: String(redacted.prefix(4000)))
+        try await throwIfSoftError(text: text, label: "NWC directory")
+        return text
     }
 }
