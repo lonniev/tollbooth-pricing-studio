@@ -1,0 +1,1 @@
+- Secure Courier Retry collects the reply on an already-open credential channel. A second channel request is refused while the first is still answerable, so Retry now reuses the session phrase from the form DM the mailbox already received instead of asking again and getting stuck.

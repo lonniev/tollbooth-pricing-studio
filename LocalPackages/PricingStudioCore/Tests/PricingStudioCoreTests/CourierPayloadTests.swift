@@ -160,6 +160,7 @@ final class CourierPayloadTests: XCTestCase {
 
     func testTwinNonceReadsTheBodysNonceLine() {
         XCTAssertEqual(CourierPayload.twinNonce(content: twinBody), nonce)
+        XCTAssertEqual(CourierPayload.twinRendezvousRelay(content: twinBody), relay)
         XCTAssertNil(CourierPayload.twinNonce(content: "nonce = bold-hawk-42"))
         XCTAssertNil(CourierPayload.twinNonce(content: "nonce = @@@@@@"))
         XCTAssertNil(CourierPayload.twinNonce(content: "see you at 5"))

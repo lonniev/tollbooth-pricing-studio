@@ -194,16 +194,27 @@ public struct CourierPayload: Sendable {
     /// The nonce written in a request's text body (`nonce = @@@…@@@`), or nil
     /// when the body names none.
     public static func twinNonce(content: String, delimiter: String = "@@@") -> String? {
+        twinValue(content: content, field: "nonce", delimiter: delimiter)
+    }
+
+    /// The rendezvous relay written in a request's text body
+    /// (`rendezvous_relay = @@@wss://…@@@`), or nil when the body names none.
+    public static func twinRendezvousRelay(content: String, delimiter: String = "@@@") -> String? {
+        twinValue(content: content, field: "rendezvous_relay", delimiter: delimiter)
+    }
+
+    /// A delimited control value from a request's text body, or nil.
+    static func twinValue(content: String, field: String, delimiter: String = "@@@") -> String? {
         guard !delimiter.isEmpty else { return nil }
         for line in content.split(whereSeparator: \.isNewline) {
             let parts = line.split(separator: "=", maxSplits: 1)
             guard parts.count == 2,
-                  parts[0].trimmingCharacters(in: .whitespaces) == "nonce" else { continue }
+                  parts[0].trimmingCharacters(in: .whitespaces) == field else { continue }
             let value = parts[1].trimmingCharacters(in: .whitespaces)
             guard value.hasPrefix(delimiter), value.hasSuffix(delimiter),
                   value.count > delimiter.count * 2 else { continue }
-            let nonce = String(value.dropFirst(delimiter.count).dropLast(delimiter.count))
-            return nonce.isEmpty ? nil : nonce
+            let inner = String(value.dropFirst(delimiter.count).dropLast(delimiter.count))
+            return inner.isEmpty ? nil : inner
         }
         return nil
     }

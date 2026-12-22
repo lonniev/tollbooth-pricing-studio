@@ -1,3 +1,4 @@
+import DPYCAuthKit
 import SwiftUI
 import PricingStudioCore
 
@@ -71,6 +72,9 @@ struct SecureCourierCard: View {
     @State private var savedOffset: CGSize = .zero
     @State private var showDismissConfirm = false
     @State private var collectStatus = ""
+    /// Structured `error_code` from the last Channel Failed, when the operator
+    /// sent one. Busy is not a reachability fault.
+    @State private var failureCode: String = ""
 
     enum Phase: Equatable {
         case explain
@@ -246,7 +250,7 @@ struct SecureCourierCard: View {
         case .collectFailed(let nonce, let error):
             collectFailedContent(nonce: nonce, error: error)
         case .failed(let error):
-            failedContent(error: error)
+            failedContent(error: error, code: failureCode)
         }
     }
 
@@ -505,9 +509,9 @@ struct SecureCourierCard: View {
         }
     }
 
-    private func failedContent(error: String) -> some View {
+    private func failedContent(error: String, code: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Couldn't reach the operator.")
+            Text(CourierChannelResume.failureHeadline(code: code.isEmpty ? nil : code, message: error))
                 .font(.caption)
                 .foregroundStyle(.red)
 
@@ -519,7 +523,7 @@ struct SecureCourierCard: View {
                 Spacer()
                 Button("Retry") {
                     phase = .calling
-                    Task { await beginCourierFlow() }
+                    Task { await retryCourierFlow() }
                 }
                 .font(.caption)
                 .buttonStyle(.borderedProminent)
@@ -529,6 +533,14 @@ struct SecureCourierCard: View {
     }
 
     // MARK: - Network
+
+    /// Retry after Channel Failed. An open channel cannot be requested again
+    /// on tollbooth-dpyc 0.140.0, so collect with the phrase already held or
+    /// recovered from the mailbox DM instead of asking for a new channel.
+    private func retryCourierFlow() async {
+        if await collectUsingRecoveredPhrase() { return }
+        await beginCourierFlow()
+    }
 
     private func beginCourierFlow() async {
         do {
@@ -540,17 +552,116 @@ struct SecureCourierCard: View {
             if let data = result.data(using: .utf8),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let nonce = json["nonce"] as? String {
-                currentNonce = nonce
-                currentRendezvousRelay = json["rendezvous_relay"] as? String ?? ""
+                rememberOpenChannel(
+                    nonce: nonce,
+                    relay: json["rendezvous_relay"] as? String ?? ""
+                )
                 phase = .ready(nonce: nonce)
             } else {
                 currentNonce = ""
                 currentRendezvousRelay = ""
-                phase = .ready(nonce: "check your DMs")
+                phase = .ready(nonce: CourierChannelResume.placeholderNonce)
             }
         } catch {
-            phase = .failed(error.localizedDescription)
+            let code = (error as? MCPError)?.errorCode
+            let message = error.localizedDescription
+            failureCode = code ?? ""
+            if CourierChannelResume.isChannelBusy(code: code, message: message) {
+                // The open request is still answerable. Collect the reply that
+                // may already be on the relay rather than asking again.
+                if await collectUsingRecoveredPhrase() { return }
+                phase = .failed(CourierChannelResume.busyWithoutPhraseDetail(serverMessage: message))
+                return
+            }
+            phase = .failed(message)
         }
+    }
+
+    /// Recover the open channel's session phrase and collect. Returns false
+    /// when no phrase is available, so the caller can request a channel.
+    private func collectUsingRecoveredPhrase() async -> Bool {
+        guard let channel = await resolveOpenChannel() else { return false }
+        rememberOpenChannel(nonce: channel.nonce, relay: channel.rendezvousRelay)
+        await collectCredentials()
+        return true
+    }
+
+    private func resolveOpenChannel() async -> CourierChannelResume.OpenChannel? {
+        let stored = CourierChannelResume.load(
+            mailboxNpub: effectiveSender,
+            service: credentialService,
+            endpoint: endpointURL.absoluteString
+        )
+        if case .collect = CourierChannelResume.retryStep(
+            heldNonce: currentNonce, heldRelay: currentRendezvousRelay
+        ) {
+            return CourierChannelResume.phraseForCollection(
+                heldNonce: currentNonce,
+                heldRelay: currentRendezvousRelay,
+                stored: stored,
+                recovered: nil,
+                mailboxNpub: effectiveSender,
+                service: credentialService,
+                endpoint: endpointURL.absoluteString
+            )
+        }
+        // The form DM is the phrase the mailbox was actually sent. Prefer it
+        // over a stored copy, then fall back to the store if relays are quiet.
+        let recovered = CourierChannelResume.recoverOpenChannel(
+            from: await mailboxMessages(),
+            service: credentialService,
+            mailboxNpub: effectiveSender,
+            endpoint: endpointURL.absoluteString
+        )
+        return CourierChannelResume.phraseForCollection(
+            heldNonce: "",
+            heldRelay: "",
+            stored: stored,
+            recovered: recovered,
+            mailboxNpub: effectiveSender,
+            service: credentialService,
+            endpoint: endpointURL.absoluteString
+        )
+    }
+
+    /// Decrypt this mailbox's DMs. The session phrase is recovered only from
+    /// messages this mailbox already received — never from another identity.
+    private func mailboxMessages() async -> [CourierChannelResume.InboundMessage] {
+        let identity = ChatIdentity(
+            npub: effectiveSender,
+            displayName: effectiveSenderName,
+            entityType: .operator
+        )
+        guard let privHex = identity.privateKeyHex else { return [] }
+        let grouped = await NostrDMService().fetchConversations(
+            privateKeyHex: privHex,
+            publicKeyHex: identity.publicKeyHex
+        )
+        return grouped.values.flatMap { dms in
+            dms.map {
+                CourierChannelResume.InboundMessage(
+                    isFromMe: $0.isFromMe,
+                    content: $0.content,
+                    tags: $0.tags,
+                    createdAt: $0.createdAt
+                )
+            }
+        }
+    }
+
+    private func rememberOpenChannel(nonce: String, relay: String) {
+        currentNonce = nonce
+        currentRendezvousRelay = relay
+        CourierChannelResume.save(
+            CourierChannelResume.OpenChannel(
+                nonce: nonce,
+                rendezvousRelay: relay,
+                service: credentialService,
+                mailboxNpub: effectiveSender,
+                endpoint: endpointURL.absoluteString,
+                savedAt: Date()
+            )
+        )
     }
 
     private func collectCredentials() async {
@@ -579,6 +690,11 @@ struct SecureCourierCard: View {
                     if json["success"] as? Bool == true {
                         let msg = json["message"] as? String ?? "Credentials stored successfully."
                         collectStatus = ""
+                        CourierChannelResume.clear(
+                            mailboxNpub: effectiveSender,
+                            service: credentialService,
+                            endpoint: endpointURL.absoluteString
+                        )
                         phase = .received(msg)
                         return
                     }
@@ -586,6 +702,11 @@ struct SecureCourierCard: View {
                     lastError = json["error"] as? String ?? lastError
                 } else {
                     collectStatus = ""
+                    CourierChannelResume.clear(
+                        mailboxNpub: effectiveSender,
+                        service: credentialService,
+                        endpoint: endpointURL.absoluteString
+                    )
                     phase = .received(result)
                     return
                 }
