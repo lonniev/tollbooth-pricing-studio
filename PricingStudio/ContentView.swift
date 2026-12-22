@@ -649,6 +649,7 @@ struct ContentView: View {
         [
             DetailTab(tab: .pricing, label: "📊 Account"),
             DetailTab(tab: .invoices, label: "🧾 Invoices"),
+            DetailTab(tab: .nostrNWCs, label: "💳 Nostr NWCs"),
             DetailTab(tab: .messages, label: messagesLabel(npub: patron.npub)),
         ]
     }
@@ -768,6 +769,8 @@ struct ContentView: View {
                 }
             case .consultant:
                 EmptyView()
+            case .nostrNWCs:
+                EmptyView()
             }
         }
     }
@@ -854,6 +857,8 @@ struct ContentView: View {
                         .buttonStyle(.borderedProminent)
                     }
                 }
+            case .nostrNWCs:
+                EmptyView()
             }
         }
     }
@@ -864,7 +869,7 @@ struct ContentView: View {
         let role = patron.asRole()
 
         VStack(spacing: 0) {
-            entityHeader(name: patron.displayName, npub: patron.npub, endpoint: nil, icon: "person.badge.key.fill", avatar: patron.pictureURL)
+            PatronDetailHeader(patron: patron)
 
             AdaptiveTabBar(tabs: patronTabs(patron), selection: $detailTab)
                 .padding(.vertical, 8)
@@ -883,6 +888,8 @@ struct ContentView: View {
                     accountVM: patronAccountVM,
                     onOpenMessages: openMessagesFor
                 )
+            case .nostrNWCs:
+                PatronNWCPane(patronNpub: patron.npub)
             case .messages:
                 if identity.hasNsec {
                     ChatView(chatVM: chatVM)
@@ -895,6 +902,10 @@ struct ContentView: View {
                 EmptyView()
             }
         }
+        // The compact header already names the patron; a large nav title would
+        // repeat it above that header.
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private static func resolveDisplayName(key: String, context: ModelContext) -> String {

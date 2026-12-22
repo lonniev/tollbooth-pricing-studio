@@ -8,6 +8,7 @@ enum ChatContainerTab: String, CaseIterable {
     case invoiceHistory = "Invoice History"
     case consultant = "Campaign Advisor"
     case messages = "Messages"
+    case nostrNWCs = "Nostr NWCs"
 }
 
 /// Wraps the existing detail pane with a configurable | Messages segmented control.
@@ -96,6 +97,9 @@ struct ChatContainerView<PricingContent: View, InvoicesContent: View, Consultant
                 }
             case .invoiceHistory:
                 // Handled by ContentView for operator detail.
+                pricingContent()
+            case .nostrNWCs:
+                // Handled by ContentView for patron detail.
                 pricingContent()
             }
         }

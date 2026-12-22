@@ -1,6 +1,18 @@
 import SwiftUI
 import PricingStudioCore
 
+/// Full-pane list of this patron's NWC entries, shown on the Nostr NWCs tab.
+struct PatronNWCPane: View {
+    let patronNpub: String
+
+    var body: some View {
+        List {
+            PatronNWCSection(patronNpub: patronNpub)
+        }
+        .listStyle(.plain)
+    }
+}
+
 /// Patron detail section: this patron's NWC entries.
 struct PatronNWCSection: View {
     let patronNpub: String

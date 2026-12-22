@@ -32,15 +32,6 @@ struct PatronDetailView: View {
     var body: some View {
         List {
             Section {
-                headerSection
-                    .frame(maxWidth: .infinity)
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
-
-            PatronNWCSection(patronNpub: patron.npub)
-
-            Section {
                 if accountVM.operatorBalances.isEmpty {
                     ContentUnavailableView(
                         "No Operator Connections",
@@ -79,7 +70,6 @@ struct PatronDetailView: View {
         }
         .listStyle(.plain)
         .environment(\.editMode, $editMode)
-        .navigationTitle(patron.displayName)
         .task(id: patron.npub) {
             collapsed = PatronBalancePreferences.collapsedSet(patronNpub: patron.npub)
             order = PatronBalancePreferences.order(patronNpub: patron.npub)
@@ -144,42 +134,6 @@ struct PatronDetailView: View {
         npubs.move(fromOffsets: source, toOffset: destination)
         order = npubs
         PatronBalancePreferences.setOrder(npubs, patronNpub: patron.npub)
-    }
-
-    // MARK: - Header
-
-    @ViewBuilder
-    private var headerSection: some View {
-        VStack(spacing: 12) {
-            PatronAvatar(pictureURL: patron.pictureURL, size: 72)
-
-            Text(patron.displayName)
-                .font(.title2.bold())
-
-            if let nip05 = patron.nip05 {
-                Text(nip05)
-                    .font(.subheadline)
-                    .foregroundColor(.accentColor)
-                    .textSelection(.enabled)
-            }
-
-            Text(patron.npub)
-                .font(.caption)
-                .monospaced()
-                .textSelection(.enabled)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-
-            Text("Added \(patron.addedAt.formatted(date: .abbreviated, time: .shortened))")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-
-            if KeychainService.loadNsec(forNpub: patron.npub) != nil {
-                Label("nsec stored in Keychain", systemImage: "checkmark.shield.fill")
-                    .font(.caption)
-                    .foregroundStyle(.green)
-            }
-        }
     }
 
 }
