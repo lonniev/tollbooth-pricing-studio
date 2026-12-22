@@ -1,4 +1,5 @@
 import DPYCAuthKit
+import PricingStudioCore
 import SwiftUI
 import SwiftData
 
@@ -365,6 +366,7 @@ struct ContentView: View {
                 patronVM.selectedPatron = nil
                 selectedRelay = nil
                 pricingVM.reset()
+                patronAccountVM.selectActor(auth.npub)
                 chatVM.switchIdentity(to: ChatIdentity(from: auth))
                 if auth.isPrime { detailTab = .pricing }
             }
@@ -383,6 +385,7 @@ struct ContentView: View {
                     patronVM.selectedPatron = nil
                     selectedRelay = nil
                     chatVM.switchIdentity(to: ChatIdentity(from: op))
+                    patronAccountVM.selectActor(op.npub)
                 }
                 pricingVM.reset()
                 operatorVM.selectedCampaign = nil
@@ -420,7 +423,7 @@ struct ContentView: View {
                 operatorVM.selectedOperator = nil
                 selectedRelay = nil
                 pricingVM.reset()
-                patronAccountVM.reset()
+                patronAccountVM.selectActor(patron.npub)
                 chatVM.switchIdentity(to: ChatIdentity(from: patron))
             } else {
                 patronAccountVM.reset()
@@ -756,6 +759,7 @@ struct ContentView: View {
                         accountVM: patronAccountVM,
                         onOpenMessages: openMessagesFor
                     )
+                    .id(role.npub)
                 } else {
                     CommunityCanvasView()
                 }
@@ -827,6 +831,7 @@ struct ContentView: View {
                     accountVM: patronAccountVM,
                     onOpenMessages: openMessagesFor
                 )
+                .id(role.npub)
             case .invoices:
                 if let authNpub = op.authorityNpub,
                    let authority = authorities.first(where: { $0.npub == authNpub }),
@@ -879,6 +884,7 @@ struct ContentView: View {
                 PatronDetailView(patron: patron, accountVM: patronAccountVM, onOpenMessages: openMessagesFor, onRequestCourier: { params in
                     withAnimation { activeCourier = params }
                 })
+                .id(PatronDetailReload.viewIdentity(patronNpub: patron.npub))
             case .invoices:
                 InvoiceListView(
                     entityNpub: role.npub,
@@ -888,6 +894,7 @@ struct ContentView: View {
                     accountVM: patronAccountVM,
                     onOpenMessages: openMessagesFor
                 )
+                .id(PatronDetailReload.viewIdentity(patronNpub: role.npub))
             case .nostrNWCs:
                 PatronNWCPane(patronNpub: patron.npub)
             case .messages:
@@ -902,6 +909,10 @@ struct ContentView: View {
                 EmptyView()
             }
         }
+        // Recreate the pane when the sidebar selection moves so Account,
+        // Invoices, Nostr NWCs, and Messages drop the previous patron's
+        // @State instead of keeping it under the new header.
+        .id(PatronDetailReload.viewIdentity(patronNpub: patron.npub))
         // The compact header already names the patron; a large nav title would
         // repeat it above that header.
         .navigationTitle("")

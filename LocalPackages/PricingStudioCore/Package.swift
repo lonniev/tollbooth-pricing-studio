@@ -24,9 +24,11 @@ import PackageDescription
 // Courier Bridge wake doctrine
 // (CourierBridgeDoctrine), content-free wake recognition +
 // device-token registration shape (CourierBridgeWake), live-subscription
-// roster reconciliation (SubscriptionRoster, issue #148), and OpenRouter
+// roster reconciliation (SubscriptionRoster, issue #148), OpenRouter
 // per-role model selection + request building (ModelRole / OpenRouterRequestBuilder,
-// issue #161). Mirrors the DPYCAuthKit local-package pattern.
+// issue #161), and Patron detail reload rules so switching sidebar Patrons
+// drops the previous Patron's invoices and NWC rows (PatronDetailReload).
+// Mirrors the DPYCAuthKit local-package pattern.
 let package = Package(
     name: "PricingStudioCore",
     platforms: [

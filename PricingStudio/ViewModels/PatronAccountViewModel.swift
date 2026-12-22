@@ -1,4 +1,5 @@
 import Foundation
+import PricingStudioCore
 import SwiftData
 
 @MainActor
@@ -73,11 +74,20 @@ final class PatronAccountViewModel {
 
     /// Per-operator invoice history, keyed by operator npub
     var invoiceHistoryStates: [String: InvoiceHistoryState] = [:]
+    /// The paying actor whose invoices currently occupy `invoiceHistoryStates`.
+    /// Invoice rows are keyed by cashier, so this is what tells the Invoices
+    /// tab whether those rows belong to the patron on screen.
+    private(set) var invoiceHistoryNpub: String?
+
+    /// Whose balances and invoices the pane is allowed to show.
+    private var loadGate = PatronAccountLoadGate()
 
     func fetchInvoiceHistory(for patron: Patron, operator op: Operator) async {
         guard let endpointString = op.mcpEndpointURL,
               let endpointURL = URL(string: endpointString) else { return }
 
+        guard claimDisplay(for: patron.npub) else { return }
+        let token = loadGate.generation
         invoiceHistoryStates[op.npub] = .loading
 
         do {
@@ -85,21 +95,28 @@ final class PatronAccountViewModel {
                 endpointURL: endpointURL,
                 patronNpub: patron.npub
             )
+            guard loadGate.accepts(npub: patron.npub, generation: token) else { return }
             invoiceHistoryStates[op.npub] = .loaded(result.invoiceItems)
+            invoiceHistoryNpub = patron.npub
         } catch {
+            guard loadGate.accepts(npub: patron.npub, generation: token) else { return }
             invoiceHistoryStates[op.npub] = .error(error.localizedDescription)
+            invoiceHistoryNpub = patron.npub
         }
     }
 
     func loadAllInvoiceHistory(forNpub npub: String, sources: [InvoiceSource]) async {
+        guard claimDisplay(for: npub) else { return }
         await _loadAllInvoiceHistory(patronNpub: npub, sources: sources)
     }
 
     func loadAllInvoiceHistory(for patron: Patron, sources: [InvoiceSource]) async {
-        await _loadAllInvoiceHistory(patronNpub: patron.npub, sources: sources)
+        await loadAllInvoiceHistory(forNpub: patron.npub, sources: sources)
     }
 
     private func _loadAllInvoiceHistory(patronNpub: String, sources: [InvoiceSource]) async {
+        guard loadGate.npub == patronNpub else { return }
+        let token = loadGate.generation
         let opInfos: [(npub: String, endpoint: String)] = sources.compactMap { src in
             guard let endpoint = src.mcpEndpointURL else { return nil }
             return (src.npub, endpoint)
@@ -124,16 +141,19 @@ final class PatronAccountViewModel {
                 }
             }
             for await (npub, outcome) in group {
+                guard loadGate.accepts(npub: patronNpub, generation: token) else { continue }
                 switch outcome {
                 case .success(let items):
                     invoiceHistoryStates[npub] = .loaded(items)
+                    invoiceHistoryNpub = patronNpub
                 case .failure(let error):
                     // A transient refresh failure (network, MCP hiccup,
-                    // session blip) must not destroy already-loaded data.
-                    // Surface .error only when we never had data to begin
-                    // with; otherwise keep the prior .loaded(...) intact
-                    // and log the failure for diagnostics.
-                    if case .loaded = invoiceHistoryStates[npub] {
+                    // session blip) must not destroy already-loaded data
+                    // for THIS actor. Prior rows from a different patron
+                    // are never kept — those cashiers are shared, so the
+                    // leftover invoices would look like the new patron's.
+                    if invoiceHistoryNpub == patronNpub,
+                       case .loaded = invoiceHistoryStates[npub] {
                         TrafficLogger.shared.log(
                             .error,
                             label: "Invoice History Refresh",
@@ -148,9 +168,16 @@ final class PatronAccountViewModel {
                             npub: npub
                         )
                         invoiceHistoryStates[npub] = .error(error.localizedDescription)
+                        invoiceHistoryNpub = patronNpub
                     }
                 }
             }
+        }
+        if loadGate.accepts(npub: patronNpub, generation: token), invoiceHistoryNpub != patronNpub {
+            // No cashier returned a row (or every source lacked an endpoint).
+            // Stamp the actor anyway so the Invoices tab stops treating the
+            // pane as still belonging to the previous selection.
+            invoiceHistoryNpub = patronNpub
         }
     }
 
@@ -203,6 +230,8 @@ final class PatronAccountViewModel {
     func fetchInfographic(patronNpub: String, serviceNpub: String, endpoint: String) async {
         guard let endpointURL = URL(string: endpoint) else { return }
 
+        guard claimDisplay(for: patronNpub) else { return }
+        let token = loadGate.generation
         infographicStates[serviceNpub] = .loading
 
         do {
@@ -210,6 +239,7 @@ final class PatronAccountViewModel {
                 endpointURL: endpointURL,
                 patronNpub: patronNpub
             )
+            guard loadGate.accepts(npub: patronNpub, generation: token) else { return }
 
             if let svg = result.svgContent {
                 infographicStates[serviceNpub] = .loaded(.svg(svg))
@@ -220,6 +250,7 @@ final class PatronAccountViewModel {
                 infographicStates[serviceNpub] = .error("No image data in response")
             }
         } catch {
+            guard loadGate.accepts(npub: patronNpub, generation: token) else { return }
             infographicStates[serviceNpub] = .error(error.localizedDescription)
         }
     }
@@ -231,9 +262,12 @@ final class PatronAccountViewModel {
     // MARK: - Load
 
     func loadBalances(for patron: Patron, sources: [InvoiceSource]) async {
+        guard claimDisplay(for: patron.npub) else { return }
+        let token = loadGate.generation
         let mcpSources = sources.filter { $0.mcpEndpointURL != nil }
 
         guard !mcpSources.isEmpty else {
+            guard loadGate.accepts(npub: patron.npub, generation: token) else { return }
             operatorBalances = []
             state = .loaded
             return
@@ -242,6 +276,7 @@ final class PatronAccountViewModel {
         // Check cache
         if let cached = balanceCache[patron.npub],
            Date().timeIntervalSince(cached.fetchedAt) < Self.cacheDuration {
+            guard loadGate.accepts(npub: patron.npub, generation: token) else { return }
             operatorBalances = cached.balances
             state = .loaded
             return
@@ -251,15 +286,19 @@ final class PatronAccountViewModel {
     }
 
     private func _loadBalances(patronNpub: String, sources: [InvoiceSource]) async {
+        guard loadGate.npub == patronNpub else { return }
+        let token = loadGate.generation
         let mcpSources = sources.filter { $0.mcpEndpointURL != nil }
 
         guard !mcpSources.isEmpty else {
+            guard loadGate.accepts(npub: patronNpub, generation: token) else { return }
             operatorBalances = []
             state = .loaded
             return
         }
 
         // Initialize with loading states
+        guard loadGate.accepts(npub: patronNpub, generation: token) else { return }
         operatorBalances = mcpSources.map { src in
             OperatorBalance(
                 id: src.npub,
@@ -275,6 +314,7 @@ final class PatronAccountViewModel {
             guard let ep = src.mcpEndpointURL else { return nil }
             return (src.npub, ep)
         }
+        var fetched: [OperatorBalance] = operatorBalances
         await withTaskGroup(of: (String, BalanceState).self) { group in
             for info in opEndpoints {
                 group.addTask {
@@ -290,25 +330,32 @@ final class PatronAccountViewModel {
                 }
             }
             for await (npub, result) in group {
-                if let idx = operatorBalances.firstIndex(where: { $0.id == npub }) {
-                    operatorBalances[idx].balanceState = result
+                if let idx = fetched.firstIndex(where: { $0.id == npub }) {
+                    fetched[idx].balanceState = result
                 }
             }
         }
 
+        // Cache even if the pane has moved on — the cache is keyed by
+        // patron — but never paint another patron's balances on screen.
         balanceCache[patronNpub] = CachedBalance(
-            balances: operatorBalances,
+            balances: fetched,
             fetchedAt: Date()
         )
+        guard loadGate.accepts(npub: patronNpub, generation: token) else { return }
+        operatorBalances = fetched
         state = .loaded
     }
 
     func forceRefresh(forNpub npub: String, sources: [InvoiceSource]) async {
+        guard claimDisplay(for: npub) else { return }
+        let token = loadGate.generation
         balanceCache.removeValue(forKey: npub)
 
         // Both methods are internally parallelized across sources,
         // so sequential dispatch here avoids Sendable issues.
         await _loadBalances(patronNpub: npub, sources: sources)
+        guard loadGate.accepts(npub: npub, generation: token) else { return }
         await _loadAllInvoiceHistory(patronNpub: npub, sources: sources)
     }
 
@@ -369,8 +416,32 @@ final class PatronAccountViewModel {
     }
 
     func reset() {
-        state = .idle
-        operatorBalances = []
+        selectActor(nil)
+    }
+
+    /// Point the shared account pane at `npub` and drop the previous
+    /// actor's balances, invoices, and infographics. Call this when the
+    /// sidebar selection changes so a late load for the old actor cannot
+    /// claim the pane again.
+    func selectActor(_ npub: String?) {
+        if PatronDetailReload.selectionChanged(from: loadGate.npub, to: npub) {
+            operatorBalances = []
+            invoiceHistoryStates = [:]
+            invoiceHistoryNpub = nil
+            infographicStates = [:]
+            state = .idle
+        }
+        loadGate.activate(npub: npub)
+    }
+
+    /// A load may fill the pane only for the actor currently selected.
+    /// The first load is allowed to claim an empty pane; a stale load for
+    /// a previous actor is refused so it cannot paint over the new one.
+    private func claimDisplay(for npub: String) -> Bool {
+        if loadGate.npub == nil {
+            selectActor(npub)
+        }
+        return loadGate.npub == npub
     }
 
     // MARK: - Private

@@ -73,6 +73,7 @@ struct PatronDetailView: View {
         .task(id: patron.npub) {
             collapsed = PatronBalancePreferences.collapsedSet(patronNpub: patron.npub)
             order = PatronBalancePreferences.order(patronNpub: patron.npub)
+            accountVM.selectActor(patron.npub)
             await accountVM.loadBalances(for: patron, sources: operators.map(\.asInvoiceSource))
         }
         .refreshable {
