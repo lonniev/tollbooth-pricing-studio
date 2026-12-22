@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import PricingStudioCore
 
 struct AddNWCConnectionSheet: View {
@@ -126,6 +127,12 @@ struct AddNWCConnectionSheet: View {
                     .autocorrectionDisabled()
                     .accessibilityLabel("Connection string")
                 Button {
+                    pasteConnectionString()
+                } label: {
+                    Label("Paste", systemImage: "doc.on.clipboard")
+                }
+                .accessibilityLabel("Paste connection string")
+                Button {
                     showScanner = true
                 } label: {
                     Label("Scan QR code", systemImage: "qrcode.viewfinder")
@@ -201,6 +208,11 @@ struct AddNWCConnectionSheet: View {
             Text(text)
         }
         .frame(minHeight: 36, alignment: .leading)
+    }
+
+    private func pasteConnectionString() {
+        guard let pasted = UIPasteboard.general.string, !pasted.isEmpty else { return }
+        connectionURI = pasted
     }
 
     private func goBack() {

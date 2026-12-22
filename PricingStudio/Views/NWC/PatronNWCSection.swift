@@ -5,12 +5,19 @@ import PricingStudioCore
 struct PatronNWCSection: View {
     let patronNpub: String
     @State private var entries: [NWCEntry] = []
+    @State private var loadFailed = false
     @State private var showingAdd = false
     @State private var selected: NWCEntry?
 
     var body: some View {
         Section {
-            if entries.isEmpty {
+            if loadFailed {
+                Label("Couldn't read NWC connections", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+                    .accessibilityLabel("Couldn't read NWC connections")
+                Button("Retry") { reload() }
+                    .frame(minHeight: 44)
+            } else if entries.isEmpty {
                 Text("No NWC connections")
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("No NWC connections")
@@ -55,7 +62,12 @@ struct PatronNWCSection: View {
     }
 
     private func reload() {
-        entries = (try? NWCAppClient.catalog().entries(forPatron: patronNpub)) ?? []
+        do {
+            entries = try NWCAppClient.catalog().entries(forPatron: patronNpub)
+            loadFailed = false
+        } catch {
+            loadFailed = true
+        }
     }
 
     private func rowAccessibility(_ entry: NWCEntry) -> String {

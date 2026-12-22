@@ -8,6 +8,7 @@ struct NWCEntryDetailView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var entry: NWCEntry?
+    @State private var loadFailed = false
     @State private var isTesting = false
     @State private var failure: String?
     @State private var showingRename = false
@@ -66,6 +67,10 @@ struct NWCEntryDetailView: View {
                         Label("Remove", systemImage: "trash")
                     }
                 }
+            } else if loadFailed {
+                Label("Couldn't read NWC connections", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+                Button("Retry") { reload() }
             } else {
                 ContentUnavailableView("Connection removed", systemImage: "wallet.pass")
             }
@@ -104,7 +109,12 @@ struct NWCEntryDetailView: View {
     }
 
     private func reload() {
-        entry = try? NWCAppClient.catalog().entries(forPatron: patronNpub).first { $0.id == entryId }
+        do {
+            entry = try NWCAppClient.catalog().entries(forPatron: patronNpub).first { $0.id == entryId }
+            loadFailed = false
+        } catch {
+            loadFailed = true
+        }
     }
 
     @MainActor

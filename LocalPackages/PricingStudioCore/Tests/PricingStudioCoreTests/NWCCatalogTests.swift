@@ -103,6 +103,88 @@ final class NWCCatalogTests: XCTestCase {
         }
         XCTAssertEqual(store.storedURI(patronNpub: patronA, entryId: entry.id), uri)
     }
+
+    func testFailedSaveLeavesOriginalURI() async throws {
+        let inner = InMemoryNWCStore()
+        let uri = try NWCFixtures.uri()
+        let (okCatalog, _, _) = catalog(store: inner)
+        let entry = try await okCatalog.add(patronNpub: patronA, name: "Wallet", connectionURI: uri)
+
+        let failing = FailingSaveNWCStore(inner: inner)
+        failing.failNextSave = true
+        let catalog = NWCCatalog(
+            store: failing,
+            client: makeClient(MockNWCRelay(mode: .answering(
+                encryption: "nip04",
+                alias: "Alby Hub",
+                methods: ["get_info", "pay_invoice"],
+                refuse: false
+            ))),
+            log: { _ in }
+        )
+        do {
+            _ = try await catalog.replaceConnection(
+                patronNpub: patronA,
+                entryId: entry.id,
+                connectionURI: try NWCFixtures.uri()
+            )
+            XCTFail("expected failure")
+        } catch {
+            XCTAssertEqual(error as? NWCKeychainError, .saveFailed(-1))
+        }
+        XCTAssertEqual(inner.storedURI(patronNpub: patronA, entryId: entry.id), uri)
+    }
+
+    func testListFailureIsNotTreatedAsEmpty() {
+        let catalog = NWCCatalog(
+            store: FailingListNWCStore(),
+            client: makeClient(MockNWCRelay(mode: .unreachable)),
+            log: { _ in }
+        )
+        XCTAssertThrowsError(try catalog.entries(forPatron: patronA))
+    }
+}
+
+final class FailingSaveNWCStore: NWCStore, @unchecked Sendable {
+    let inner: InMemoryNWCStore
+    var failNextSave = false
+
+    init(inner: InMemoryNWCStore) {
+        self.inner = inner
+    }
+
+    func list(patronNpub: String) throws -> [NWCEntry] {
+        try inner.list(patronNpub: patronNpub)
+    }
+
+    func record(patronNpub: String, entryId: String) throws -> (entry: NWCEntry, connectionURI: String)? {
+        try inner.record(patronNpub: patronNpub, entryId: entryId)
+    }
+
+    func save(entry: NWCEntry, connectionURI: String) throws {
+        if failNextSave {
+            failNextSave = false
+            throw NWCKeychainError.saveFailed(-1)
+        }
+        try inner.save(entry: entry, connectionURI: connectionURI)
+    }
+
+    func delete(patronNpub: String, entryId: String) throws {
+        try inner.delete(patronNpub: patronNpub, entryId: entryId)
+    }
+}
+
+final class FailingListNWCStore: NWCStore, @unchecked Sendable {
+    func list(patronNpub: String) throws -> [NWCEntry] {
+        throw NWCKeychainError.loadFailed(-1)
+    }
+
+    func record(patronNpub: String, entryId: String) throws -> (entry: NWCEntry, connectionURI: String)? {
+        throw NWCKeychainError.loadFailed(-1)
+    }
+
+    func save(entry: NWCEntry, connectionURI: String) throws {}
+    func delete(patronNpub: String, entryId: String) throws {}
 }
 
 final class LogSink: @unchecked Sendable {
