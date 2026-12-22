@@ -30,7 +30,7 @@ enum NWCFixtures {
 }
 
 /// In-process relay that speaks enough NIP-01 for NWC get_info tests.
-final class MockNWCRelay: NWCRelayTransport, @unchecked Sendable {
+actor MockNWCRelay: NWCRelayTransport {
     enum Mode {
         case answering(encryption: String, alias: String?, methods: [String], refuse: Bool)
         case unreachable
@@ -42,7 +42,6 @@ final class MockNWCRelay: NWCRelayTransport, @unchecked Sendable {
     private var inbox: [String] = []
     private var connected = false
     private var responseSubId: String?
-    private let lock = NSLock()
 
     init(mode: Mode) {
         self.mode = mode
@@ -50,10 +49,8 @@ final class MockNWCRelay: NWCRelayTransport, @unchecked Sendable {
 
     func connect(to relay: URL, timeout: TimeInterval) async throws {
         if case .unreachable = mode { throw NWCTransportError.connectFailed }
-        lock.lock()
         inbox.removeAll()
         responseSubId = nil
-        lock.unlock()
         connected = true
     }
 
@@ -78,13 +75,9 @@ final class MockNWCRelay: NWCRelayTransport, @unchecked Sendable {
         }
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            lock.lock()
             if !inbox.isEmpty {
-                let next = inbox.removeFirst()
-                lock.unlock()
-                return next
+                return inbox.removeFirst()
             }
-            lock.unlock()
             try await Task.sleep(nanoseconds: 5_000_000)
         }
         throw NWCTransportError.timeout
@@ -173,9 +166,7 @@ final class MockNWCRelay: NWCRelayTransport, @unchecked Sendable {
     private func enqueue(_ value: [Any]) {
         let data = try! JSONSerialization.data(withJSONObject: value)
         let text = String(data: data, encoding: .utf8)!
-        lock.lock()
         inbox.append(text)
-        lock.unlock()
     }
 
     private func signedWalletEvent(kind: Int, content: String, tags: [[String]]) throws -> NostrEvent {
