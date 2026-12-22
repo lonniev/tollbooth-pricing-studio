@@ -4,6 +4,8 @@
 <dict>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Face ID confirms it is you before Pricing Studio signs an escrow move with your Nostr key.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>The camera scans a Nostr Wallet Connect QR code so you can add the connection without typing the string.</string>
 	<!--
 	  The app DOES use encryption (AES-256-CBC, ChaCha20, Schnorr, ECDH, HKDF)
 	  for Nostr DMs and identity proofs. However, this key is set to false

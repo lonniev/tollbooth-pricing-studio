@@ -1,5 +1,6 @@
 import DPYCAuthKit
 import Foundation
+import PricingStudioCore
 
 struct TrafficLogEntry: Identifiable, Sendable {
     let id = UUID()
@@ -127,15 +128,16 @@ final class TrafficLogger {
 
     // MARK: - Redaction
 
-    /// Replace any nsec1... bech32 strings with a redacted placeholder.
+    /// Replace nsec and NWC connection secrets with a redacted placeholder.
     private func redactSecrets(_ text: String) -> String {
+        let nwcRedacted = NWCLogRedaction.redact(text)
         let pattern = #"nsec1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{10,}"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
-            return text
+            return nwcRedacted
         }
         return regex.stringByReplacingMatches(
-            in: text,
-            range: NSRange(text.startIndex..., in: text),
+            in: nwcRedacted,
+            range: NSRange(nwcRedacted.startIndex..., in: nwcRedacted),
             withTemplate: "nsec1\u{2022}\u{2022}\u{2022}redacted"
         )
     }

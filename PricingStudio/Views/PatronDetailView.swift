@@ -38,6 +38,8 @@ struct PatronDetailView: View {
                     .listRowBackground(Color.clear)
             }
 
+            PatronNWCSection(patronNpub: patron.npub)
+
             Section {
                 if accountVM.operatorBalances.isEmpty {
                     ContentUnavailableView(
