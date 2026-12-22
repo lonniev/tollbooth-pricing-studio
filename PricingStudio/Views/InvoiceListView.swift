@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import UIKit
+import PricingStudioCore
 
 struct InvoiceListView: View {
     /// The actor whose invoices we are showing (Patron, Operator, Authority).
@@ -85,6 +86,11 @@ struct InvoiceListView: View {
         }
         .task(id: entityNpub) {
             hasLoadedHistory = false
+            reconcileResults = [:]
+            checkingInvoices = []
+            invoiceStatuses = [:]
+            restarting = nil
+            accountVM.selectActor(entityNpub)
             await accountVM.forceRefresh(forNpub: entityNpub, sources: sources)
             hasLoadedHistory = true
         }
@@ -265,7 +271,7 @@ struct InvoiceListView: View {
 
     @ViewBuilder
     private func operatorInvoiceHistorySection(op: InvoiceSource) -> some View {
-        let historyState = accountVM.invoiceHistoryStates[op.npub] ?? .idle
+        let historyState = displayedHistoryState(for: op.npub)
 
         VStack(alignment: .leading, spacing: 8) {
             // Operator header
@@ -576,6 +582,7 @@ struct InvoiceListView: View {
 
         // Derive from invoice history scoped to this view's sources only
         let relevantNpubs = Set(sources.filter { $0.mcpEndpointURL != nil }.map(\.npub))
+        guard historyBelongsToEntity else { return stats }
         for (npub, historyState) in accountVM.invoiceHistoryStates {
             guard relevantNpubs.contains(npub) else { continue }
             if case .loaded(let items) = historyState {
@@ -606,7 +613,7 @@ struct InvoiceListView: View {
 
         // Pull balance and demurrage from operator balance states
         for balance in accountVM.operatorBalances {
-            guard relevantNpubs.contains(balance.id) else { continue }
+            guard historyBelongsToEntity, relevantNpubs.contains(balance.id) else { continue }
             if case .loaded(let result) = balance.balanceState {
                 stats.balance += result.balanceApiSats
                 stats.demurred += result.totalExpired
@@ -622,14 +629,30 @@ struct InvoiceListView: View {
     }
 
     private var allPendingInvoices: [(id: String, endpoint: String)] {
-        accountVM.operatorBalances.compactMap { balance -> [(id: String, endpoint: String)]? in
+        guard historyBelongsToEntity else { return [] }
+        return accountVM.operatorBalances.compactMap { balance -> [(id: String, endpoint: String)]? in
             guard case .loaded(let result) = balance.balanceState else { return nil }
             return result.pendingInvoiceIds.map { (id: $0, endpoint: balance.endpoint) }
         }.flatMap { $0 }
     }
 
+    /// True when the shared account model is holding this actor's invoices,
+    /// not leftover rows from the previously selected patron or operator.
+    private var historyBelongsToEntity: Bool {
+        PatronDetailReload.canShowInvoiceHistory(
+            loadedFor: accountVM.invoiceHistoryNpub,
+            viewing: entityNpub
+        )
+    }
+
+    private func displayedHistoryState(for operatorNpub: String) -> PatronAccountViewModel.InvoiceHistoryState {
+        guard historyBelongsToEntity else { return .loading }
+        return accountVM.invoiceHistoryStates[operatorNpub] ?? .idle
+    }
+
     /// All loaded invoice items, flat list for export.
     private var allInvoiceItems: [MCPService.InvoiceLineItem] {
+        guard historyBelongsToEntity else { return [] }
         let relevantNpubs = Set(sources.filter { $0.mcpEndpointURL != nil }.map(\.npub))
         return accountVM.invoiceHistoryStates
             .filter { relevantNpubs.contains($0.key) }
@@ -641,6 +664,7 @@ struct InvoiceListView: View {
 
     /// All loaded invoice items grouped by operator name, for export.
     private var allInvoiceItemsByOperator: [(operatorName: String, items: [MCPService.InvoiceLineItem])] {
+        guard historyBelongsToEntity else { return [] }
         let mcpOperators = sources.filter { $0.mcpEndpointURL != nil }
         return mcpOperators.compactMap { op in
             guard case .loaded(let items) = accountVM.invoiceHistoryStates[op.npub],

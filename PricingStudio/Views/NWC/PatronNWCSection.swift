@@ -10,6 +10,7 @@ struct PatronNWCPane: View {
             PatronNWCSection(patronNpub: patronNpub)
         }
         .listStyle(.plain)
+        .id(PatronDetailReload.viewIdentity(patronNpub: patronNpub))
     }
 }
 
@@ -17,10 +18,17 @@ struct PatronNWCPane: View {
 struct PatronNWCSection: View {
     let patronNpub: String
     @State private var entries: [NWCEntry] = []
+    @State private var loadedForNpub: String?
     @State private var loadFailed = false
     @State private var pendingUpload = false
     @State private var showingAdd = false
     @State private var selected: NWCEntry?
+
+    private var visibleEntries: [NWCEntry] {
+        PatronDetailReload.canShowNWCEntries(loadedFor: loadedForNpub, viewing: patronNpub)
+            ? entries
+            : []
+    }
 
     var body: some View {
         Section {
@@ -30,12 +38,15 @@ struct PatronNWCSection: View {
                     .accessibilityLabel("Couldn't read NWC connections")
                 Button("Retry") { Task { await refreshOnOpen() } }
                     .frame(minHeight: 44)
-            } else if entries.isEmpty {
+            } else if loadedForNpub != patronNpub {
+                ProgressView()
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            } else if visibleEntries.isEmpty {
                 Text("No NWC connections")
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("No NWC connections")
             } else {
-                ForEach(entries) { entry in
+                ForEach(visibleEntries) { entry in
                     Button {
                         selected = entry
                     } label: {
@@ -45,7 +56,7 @@ struct PatronNWCSection: View {
                 }
             }
 
-            if pendingUpload {
+            if pendingUpload, loadedForNpub == patronNpub {
                 Label("Not sent to Agentic Pay", systemImage: "exclamationmark.icloud")
                     .foregroundStyle(.orange)
                     .accessibilityLabel("Not sent to Agentic Pay")
@@ -62,9 +73,15 @@ struct PatronNWCSection: View {
         } header: {
             Text("Nostr Wallet Connect (NWC)")
         }
-        .onAppear {
+        .task(id: patronNpub) {
+            loadedForNpub = nil
+            entries = []
+            selected = nil
+            showingAdd = false
+            loadFailed = false
+            pendingUpload = false
             reloadLocal()
-            Task { await refreshOnOpen() }
+            await refreshOnOpen()
         }
         .sheet(isPresented: $showingAdd) {
             AddNWCConnectionSheet(patronNpub: patronNpub) {
@@ -86,30 +103,37 @@ struct PatronNWCSection: View {
     }
 
     private func reloadLocal() {
+        let npub = patronNpub
         do {
-            entries = try NWCAppClient.catalog().entries(forPatron: patronNpub)
+            entries = try NWCAppClient.catalog().entries(forPatron: npub)
+            loadedForNpub = npub
             loadFailed = false
-            pendingUpload = NWCAppClient.pendingUpload(patronNpub: patronNpub)
+            pendingUpload = NWCAppClient.pendingUpload(patronNpub: npub)
         } catch {
+            loadedForNpub = npub
             loadFailed = true
         }
     }
 
     @MainActor
     private func refreshOnOpen() async {
-        let outcome = await NWCAppClient.directory().refreshOnOpen(patronNpub: patronNpub)
-        apply(outcome)
+        let npub = patronNpub
+        let outcome = await NWCAppClient.directory().refreshOnOpen(patronNpub: npub)
+        apply(outcome, for: npub)
     }
 
     @MainActor
     private func syncAfterLocalChange() async {
+        let npub = patronNpub
         reloadLocal()
-        let outcome = await NWCAppClient.directory().syncAfterLocalChange(patronNpub: patronNpub)
-        apply(outcome)
+        let outcome = await NWCAppClient.directory().syncAfterLocalChange(patronNpub: npub)
+        apply(outcome, for: npub)
     }
 
-    private func apply(_ outcome: NWCDirectorySyncOutcome) {
+    private func apply(_ outcome: NWCDirectorySyncOutcome, for npub: String) {
+        guard npub == patronNpub else { return }
         entries = outcome.entries
+        loadedForNpub = npub
         pendingUpload = outcome.pendingUpload
         loadFailed = false
     }
