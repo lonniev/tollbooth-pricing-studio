@@ -45,12 +45,15 @@ final class NWCDirectorySyncTests: XCTestCase {
     func testDecodeListReadsAgenticPayRowsAndRemovedIds() throws {
         let page = try NWCDirectoryPayload.decodeListPage(
             """
-            {"success":true,"total":1,"limit":20,"offset":0,"rows":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","name":"Desk wallet","updated_at":1734890000}],"removed_ids":["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]}
+            {"success":true,"total":1,"limit":20,"offset":0,"rows":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","name":"Desk wallet","updated_at":1734890000}],"removed_ids":["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"],"removed_total":1,"removed_limit":20,"removed_offset":0}
             """
         )
         XCTAssertEqual(page.total, 1)
         XCTAssertEqual(page.limit, 20)
         XCTAssertEqual(page.offset, 0)
+        XCTAssertEqual(page.removedTotal, 1)
+        XCTAssertEqual(page.removedLimit, 20)
+        XCTAssertEqual(page.removedOffset, 0)
         XCTAssertEqual(
             page.entries,
             [NWCDirectoryEntry(id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "Desk wallet")]
@@ -95,6 +98,64 @@ final class NWCDirectorySyncTests: XCTestCase {
         let snapshot = NWCDirectoryPayload.collectPages([first, second])
         XCTAssertEqual(snapshot.entries.map(\.name), ["One", "Two", "Three"])
         XCTAssertEqual(snapshot.removedIds, ["cccccccc-cccc-4ccc-8ccc-cccccccccccc"])
+    }
+
+    func testPagerCollectsEveryRemovedIdPage() async throws {
+        let source = FakeNWCDirectoryPageSource(
+            entries: [
+                NWCDirectoryEntry(id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "Keep"),
+            ],
+            removedIds: (0..<5).map { String(format: "bbbbbbbb-bbbb-4bbb-8bbb-%012d", $0) },
+            pageSize: 2
+        )
+        let snapshot = try await NWCDirectoryPager.collectAll(
+            patronNpub: patron,
+            source: source,
+            pageSize: 2
+        )
+        XCTAssertEqual(snapshot.entries.map(\.name), ["Keep"])
+        XCTAssertEqual(snapshot.removedIds, source.removedIds)
+        XCTAssertGreaterThan(source.calls.count, 1)
+        XCTAssertTrue(source.calls.contains { $0.removedOffset == 2 })
+        XCTAssertTrue(source.calls.contains { $0.removedOffset == 4 })
+    }
+
+    func testOpenDeletesEveryFrontendRemovalAcrossRemovedIdPages() async throws {
+        let store = InMemoryNWCStore()
+        let keepURI = try NWCFixtures.uri()
+        let keepId = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+        try store.save(entry: NWCEntry(id: keepId, patronNpub: patron, name: "Keep"), connectionURI: keepURI)
+
+        var dropIds: [String] = []
+        for index in 0..<5 {
+            let id = String(format: "BBBBBBBB-BBBB-4BBB-8BBB-%012d", index)
+            dropIds.append(id)
+            try store.save(
+                entry: NWCEntry(id: id, patronNpub: patron, name: "Drop \(index)"),
+                connectionURI: try NWCFixtures.uri()
+            )
+        }
+
+        let source = FakeNWCDirectoryPageSource(
+            entries: [NWCDirectoryEntry(id: keepId.lowercased(), name: "Keep")],
+            removedIds: dropIds.map { $0.lowercased() },
+            pageSize: 2
+        )
+        let snapshot = try await NWCDirectoryPager.collectAll(
+            patronNpub: patron,
+            source: source,
+            pageSize: 2
+        )
+        let client = FakeNWCDirectoryClient(snapshot: snapshot)
+        let sync = NWCDirectorySync(store: store, client: client, pending: pendingStore())
+        let outcome = await sync.refreshOnOpen(patronNpub: patron)
+
+        XCTAssertEqual(outcome.entries.map(\.id), [keepId])
+        XCTAssertEqual(store.storedURI(patronNpub: patron, entryId: keepId), keepURI)
+        for id in dropIds {
+            XCTAssertNil(store.storedURI(patronNpub: patron, entryId: id))
+        }
+        XCTAssertEqual(client.synced.last?.map(\.id), [keepId])
     }
 
     func testOpenAppliesAFrontendRenameFromALaterPage() async throws {
@@ -299,6 +360,48 @@ final class NWCDirectorySyncTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         return NWCDirectoryPendingStore(defaults: defaults)
+    }
+}
+
+final class FakeNWCDirectoryPageSource: NWCDirectoryPageSource, @unchecked Sendable {
+    struct Call: Equatable {
+        var offset: Int
+        var removedOffset: Int
+    }
+
+    let entries: [NWCDirectoryEntry]
+    let removedIds: [String]
+    let pageSize: Int
+    var calls: [Call] = []
+
+    init(entries: [NWCDirectoryEntry], removedIds: [String], pageSize: Int) {
+        self.entries = entries
+        self.removedIds = removedIds
+        self.pageSize = pageSize
+    }
+
+    func fetchPage(
+        patronNpub: String,
+        limit: Int,
+        offset: Int,
+        removedLimit: Int,
+        removedOffset: Int
+    ) async throws -> NWCDirectoryPage {
+        calls.append(Call(offset: offset, removedOffset: removedOffset))
+        let rowEnd = min(offset + limit, entries.count)
+        let removedEnd = min(removedOffset + removedLimit, removedIds.count)
+        let rows = offset < entries.count ? Array(entries[offset..<rowEnd]) : []
+        let removed = removedOffset < removedIds.count ? Array(removedIds[removedOffset..<removedEnd]) : []
+        return NWCDirectoryPage(
+            entries: rows,
+            removedIds: removed,
+            total: entries.count,
+            limit: limit,
+            offset: offset,
+            removedTotal: removedIds.count,
+            removedLimit: removedLimit,
+            removedOffset: removedOffset
+        )
     }
 }
 

@@ -24,26 +24,35 @@ public struct NWCDirectorySnapshot: Equatable, Sendable {
 }
 
 /// One page of `agentic_pay_list_nwc_entries`, matching Agentic Pay's
-/// `{success, total, limit, offset, rows, removed_ids}` body.
+/// paginated list body: rows plus one page of `removed_ids`.
 public struct NWCDirectoryPage: Equatable, Sendable {
     public var entries: [NWCDirectoryEntry]
     public var removedIds: [String]
     public var total: Int
     public var limit: Int
     public var offset: Int
+    public var removedTotal: Int
+    public var removedLimit: Int
+    public var removedOffset: Int
 
     public init(
         entries: [NWCDirectoryEntry],
         removedIds: [String],
         total: Int,
         limit: Int,
-        offset: Int
+        offset: Int,
+        removedTotal: Int? = nil,
+        removedLimit: Int? = nil,
+        removedOffset: Int = 0
     ) {
         self.entries = entries
         self.removedIds = removedIds
         self.total = total
         self.limit = limit
         self.offset = offset
+        self.removedTotal = removedTotal ?? removedIds.count
+        self.removedLimit = removedLimit ?? removedIds.count
+        self.removedOffset = removedOffset
     }
 
     public var snapshot: NWCDirectorySnapshot {
@@ -119,17 +128,23 @@ public enum NWCDirectoryPayload {
         let total = intValue(json["total"]) ?? entries.count
         let limit = intValue(json["limit"]) ?? entries.count
         let offset = intValue(json["offset"]) ?? 0
+        let removedTotal = intValue(json["removed_total"]) ?? removed.count
+        let removedLimit = intValue(json["removed_limit"]) ?? removed.count
+        let removedOffset = intValue(json["removed_offset"]) ?? 0
         return NWCDirectoryPage(
             entries: entries,
             removedIds: removed,
             total: total,
             limit: limit,
-            offset: offset
+            offset: offset,
+            removedTotal: removedTotal,
+            removedLimit: removedLimit,
+            removedOffset: removedOffset
         )
     }
 
-    /// Joins every list page into one snapshot. `removed_ids` is the same
-    /// full set on each page; ids are unioned.
+    /// Joins every list page into one snapshot. Row pages and removed-id
+    /// pages are independent; ids from every page are unioned.
     public static func collectPages(_ pages: [NWCDirectoryPage]) -> NWCDirectorySnapshot {
         var entries: [NWCDirectoryEntry] = []
         var seen = Set<String>()
@@ -166,10 +181,16 @@ public enum NWCDirectoryPayload {
         }
     }
 
-    /// True when another list page is needed after `page`.
+    /// True when another row page is needed after `page`.
     public static func hasMorePages(after page: NWCDirectoryPage, collected: Int) -> Bool {
         if page.entries.isEmpty { return false }
         return collected < page.total
+    }
+
+    /// True when another removed-id page is needed after `page`.
+    public static func hasMoreRemovedPages(after page: NWCDirectoryPage, collected: Int) -> Bool {
+        if page.removedIds.isEmpty { return false }
+        return collected < page.removedTotal
     }
 
     public static func containsConnectionMaterial(_ text: String) -> Bool {
@@ -333,6 +354,67 @@ public struct NWCDirectoryPendingStore: @unchecked Sendable {
 public protocol NWCDirectoryClient: Sendable {
     func list(patronNpub: String) async throws -> NWCDirectorySnapshot
     func sync(patronNpub: String, entries: [NWCDirectoryEntry]) async throws
+}
+
+/// One list call. Row pages and removed-id pages are requested separately
+/// through `offset` and `removed_offset`.
+public protocol NWCDirectoryPageSource: Sendable {
+    func fetchPage(
+        patronNpub: String,
+        limit: Int,
+        offset: Int,
+        removedLimit: Int,
+        removedOffset: Int
+    ) async throws -> NWCDirectoryPage
+}
+
+/// Walks every row page and every removed-id page. Agentic Pay paginates
+/// both collections; there is no fetch-all tool.
+public enum NWCDirectoryPager {
+    public static func collectAll(
+        patronNpub: String,
+        source: any NWCDirectoryPageSource,
+        pageSize: Int = NWCDirectoryPayload.maxPageSize
+    ) async throws -> NWCDirectorySnapshot {
+        var pages: [NWCDirectoryPage] = []
+        var rowOffset = 0
+        var removedOffset = 0
+        var collectedRows = 0
+        var collectedRemoved = 0
+        var rowsDone = false
+        var removedDone = false
+
+        while !rowsDone || !removedDone {
+            let page = try await source.fetchPage(
+                patronNpub: patronNpub,
+                limit: pageSize,
+                offset: rowOffset,
+                removedLimit: pageSize,
+                removedOffset: removedOffset
+            )
+            pages.append(page)
+
+            if !rowsDone {
+                collectedRows += page.entries.count
+                if !NWCDirectoryPayload.hasMorePages(after: page, collected: collectedRows) {
+                    rowsDone = true
+                } else {
+                    rowOffset += page.entries.count
+                }
+            }
+
+            if !removedDone {
+                collectedRemoved += page.removedIds.count
+                if !NWCDirectoryPayload.hasMoreRemovedPages(after: page, collected: collectedRemoved) {
+                    removedDone = true
+                } else {
+                    removedOffset += page.removedIds.count
+                }
+            }
+        }
+
+        return NWCDirectoryPayload.collectPages(pages)
+    }
 }
 
 /// Result of opening the NWC section or uploading after a local change.

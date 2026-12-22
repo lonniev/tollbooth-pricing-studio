@@ -2811,7 +2811,9 @@ extension MCPService {
     func callListNWCEntries(
         patronNpub: String,
         limit: Int = NWCDirectoryPayload.maxPageSize,
-        offset: Int = 0
+        offset: Int = 0,
+        removedLimit: Int = NWCDirectoryPayload.maxPageSize,
+        removedOffset: Int = 0
     ) async throws -> String {
         try await callNWCDirectoryTool(
             toolName: NWCDirectoryPayload.listTool,
@@ -2820,8 +2822,10 @@ extension MCPService {
                 "npub": .string(patronNpub),
                 "limit": .int(limit),
                 "offset": .int(offset),
+                "removed_limit": .int(removedLimit),
+                "removed_offset": .int(removedOffset),
             ],
-            logDetail: "list ids and names for \(patronNpub.prefix(12))… limit \(limit) offset \(offset)"
+            logDetail: "list ids and names for \(patronNpub.prefix(12))… limit \(limit) offset \(offset) removed_limit \(removedLimit) removed_offset \(removedOffset)"
         )
     }
 
