@@ -53,6 +53,11 @@
 		AA00000100000000000000CA /* AddPatronSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000000FA /* AddPatronSheet.swift */; };
 		AA00000100000000000000CB /* EditPatronSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000000FB /* EditPatronSheet.swift */; };
 		AA00000100000000000000CD /* TrafficLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000000FD /* TrafficLogger.swift */; };
+		NWC000100000000000000B1 /* NWCStarscreamTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = NWC000100000000000000A1 /* NWCStarscreamTransport.swift */; };
+		NWC000200000000000000B1 /* PatronNWCSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = NWC000200000000000000A1 /* PatronNWCSection.swift */; };
+		NWC000300000000000000B1 /* AddNWCConnectionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = NWC000300000000000000A1 /* AddNWCConnectionSheet.swift */; };
+		NWC000400000000000000B1 /* NWCEntryDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = NWC000400000000000000A1 /* NWCEntryDetailView.swift */; };
+		NWC000500000000000000B1 /* NWCQRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = NWC000500000000000000A1 /* NWCQRScannerView.swift */; };
 		AA00000100000000000000CE /* TrafficLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000000FE /* TrafficLogView.swift */; };
 		AA00000100000000000001B1 /* Authority.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000001A1 /* Authority.swift */; };
 		AA00000100000000000001B2 /* AuthorityCollectionViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000001A2 /* AuthorityCollectionViewModel.swift */; };
@@ -490,6 +495,11 @@
 		WK0000010000000000000019 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		WK000001000000000000001A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		WK00000100000000000000FF /* PricingStudioWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PricingStudioWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		NWC000100000000000000A1 /* NWCStarscreamTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NWCStarscreamTransport.swift; sourceTree = "<group>"; };
+		NWC000200000000000000A1 /* PatronNWCSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatronNWCSection.swift; sourceTree = "<group>"; };
+		NWC000300000000000000A1 /* AddNWCConnectionSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddNWCConnectionSheet.swift; sourceTree = "<group>"; };
+		NWC000400000000000000A1 /* NWCEntryDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NWCEntryDetailView.swift; sourceTree = "<group>"; };
+		NWC000500000000000000A1 /* NWCQRScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NWCQRScannerView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -658,8 +668,17 @@
 				DECD000100000000000006A1 /* CampaignSummaryBuilder.swift */,
 				DECD000100000000000008A1 /* Consultant.swift */,
 				AA0000010000000000000200 /* Nostr */,
+				NWC000000000000000000S1 /* NWC */,
 			);
 			path = Services;
+			sourceTree = "<group>";
+		};
+		NWC000000000000000000S1 /* NWC */ = {
+			isa = PBXGroup;
+			children = (
+				NWC000100000000000000A1 /* NWCStarscreamTransport.swift */,
+			);
+			path = NWC;
 			sourceTree = "<group>";
 		};
 		AA00000100000000000000D3 /* ViewModels */ = {
@@ -752,8 +771,20 @@
 				AA0000010000000000000B09 /* ReconciliationSheet.swift */,
 				AA0000010000000000000C02 /* ClaimAuthoritySheet.swift */,
 				COUP00010000000000000006 /* CouponsView.swift */,
+				NWC000000000000000000V1 /* NWC */,
 			);
 			path = Views;
+			sourceTree = "<group>";
+		};
+		NWC000000000000000000V1 /* NWC */ = {
+			isa = PBXGroup;
+			children = (
+				NWC000200000000000000A1 /* PatronNWCSection.swift */,
+				NWC000300000000000000A1 /* AddNWCConnectionSheet.swift */,
+				NWC000400000000000000A1 /* NWCEntryDetailView.swift */,
+				NWC000500000000000000A1 /* NWCQRScannerView.swift */,
+			);
+			path = NWC;
 			sourceTree = "<group>";
 		};
 		AA00000100000000000001D5 /* Protocols */ = {
@@ -1315,6 +1346,11 @@
 				AA0000010000000000000C11 /* AuthorityBalanceViewModel.swift in Sources */,
 				AA0000010000000000000B19 /* ReconciliationSheet.swift in Sources */,
 				AA0000010000000000000C01 /* ClaimAuthoritySheet.swift in Sources */,
+				NWC000100000000000000B1 /* NWCStarscreamTransport.swift in Sources */,
+				NWC000200000000000000B1 /* PatronNWCSection.swift in Sources */,
+				NWC000300000000000000B1 /* AddNWCConnectionSheet.swift in Sources */,
+				NWC000400000000000000B1 /* NWCEntryDetailView.swift in Sources */,
+				NWC000500000000000000B1 /* NWCQRScannerView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

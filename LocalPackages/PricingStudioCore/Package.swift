@@ -41,7 +41,12 @@ let package = Package(
         .package(path: "../DPYCAuthKit"),
     ],
     targets: [
-        .target(name: "PricingStudioCore"),
+        .target(
+            name: "PricingStudioCore",
+            dependencies: [
+                .product(name: "DPYCAuthKit", package: "DPYCAuthKit"),
+            ]
+        ),
         .testTarget(
             name: "PricingStudioCoreTests",
             dependencies: [

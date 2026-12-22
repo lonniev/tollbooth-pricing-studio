@@ -90,6 +90,20 @@ public enum NostrKeyService {
         return keyBytes.map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Derive the x-only public key hex from a 32-byte secret key hex.
+    /// NWC connection secrets are stored as hex, not as nsec.
+    public static func publicKeyHexFromPrivateKeyHex(_ hex: String) throws -> String {
+        guard let keyBytes = Data(hexString: hex), keyBytes.count == 32 else {
+            throw KeyError.keyDerivationFailed
+        }
+        guard let data5bit = convertBits(data: Array(keyBytes), fromBits: 8, toBits: 5, pad: true) else {
+            throw KeyError.keyDerivationFailed
+        }
+        let nsec = bech32Encode(hrp: "nsec", data: data5bit)
+        let npub = try npubFromNsec(nsec)
+        return try publicKeyHexFromNpub(npub)
+    }
+
     /// Convert an npub (bech32) to a 32-byte public key hex string.
     public static func publicKeyHexFromNpub(_ npub: String) throws -> String {
         guard npub.hasPrefix("npub1") else { throw KeyError.invalidNpub }
