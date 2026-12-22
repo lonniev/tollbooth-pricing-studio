@@ -72,8 +72,7 @@ public struct NWCKeychainStore: NWCStore, @unchecked Sendable {
     }
 
     public func deleteAllForTests() {
-        var query = baseQuery()
-        deleteMatching(query)
+        deleteMatching(baseQuery())
     }
 
     private func allRecords() throws -> [NWCStoredRecord] {
@@ -165,15 +164,12 @@ public struct NWCKeychainStore: NWCStore, @unchecked Sendable {
         if let account {
             query[kSecAttrAccount as String] = account
         }
-        #if os(macOS)
-        query[kSecUseDataProtectionKeychain as String] = true
-        #endif
         return query
     }
 
-    /// macOS file-based Keychain rejects `kSecAttrSynchronizableAny` with
-    /// `errSecParam`. Retry without that attribute so unsigned `swift test`
-    /// can still read items saved by the entitlement fallback.
+    /// Unsigned macOS `swift test` rejects synchronizable Keychain attributes
+    /// with `errSecParam` or `errSecMissingEntitlement`. Retry without that
+    /// attribute so items saved by the entitlement fallback can still be read.
     private func copyMatching(_ query: [String: Any], result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
         let status = itemCopy(query as CFDictionary, result)
         guard status == errSecParam || status == errSecMissingEntitlement else { return status }
