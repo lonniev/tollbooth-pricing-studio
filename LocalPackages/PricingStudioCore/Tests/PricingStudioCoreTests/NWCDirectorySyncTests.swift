@@ -37,19 +37,126 @@ final class NWCDirectorySyncTests: XCTestCase {
         )
         XCTAssertThrowsError(
             try NWCDirectoryPayload.decodeList(
-                "{\"success\":true,\"entries\":[{\"id\":\"1\",\"name\":\"\(uri)\"}],\"removed_ids\":[]}"
+                "{\"success\":true,\"total\":1,\"limit\":20,\"offset\":0,\"rows\":[{\"id\":\"1\",\"name\":\"\(uri)\",\"updated_at\":1}],\"removed_ids\":[]}"
             )
         )
     }
 
-    func testDecodeListReadsEntriesAndRemovedIds() throws {
-        let snapshot = try NWCDirectoryPayload.decodeList(
+    func testDecodeListReadsAgenticPayRowsAndRemovedIds() throws {
+        let page = try NWCDirectoryPayload.decodeListPage(
             """
-            {"success":true,"entries":[{"id":"keep","name":"Desk wallet"}],"removed_ids":["gone"]}
+            {"success":true,"total":1,"limit":20,"offset":0,"rows":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","name":"Desk wallet","updated_at":1734890000}],"removed_ids":["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]}
             """
         )
-        XCTAssertEqual(snapshot.entries, [NWCDirectoryEntry(id: "keep", name: "Desk wallet")])
-        XCTAssertEqual(snapshot.removedIds, ["gone"])
+        XCTAssertEqual(page.total, 1)
+        XCTAssertEqual(page.limit, 20)
+        XCTAssertEqual(page.offset, 0)
+        XCTAssertEqual(
+            page.entries,
+            [NWCDirectoryEntry(id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "Desk wallet")]
+        )
+        XCTAssertEqual(page.removedIds, ["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"])
+    }
+
+    func testDecodeListDoesNotTreatMissingRowsAsEmpty() {
+        XCTAssertThrowsError(
+            try NWCDirectoryPayload.decodeList(
+                #"{"success":true,"entries":[{"id":"keep","name":"Desk wallet"}],"removed_ids":[]}"#
+            )
+        )
+    }
+
+    func testDecodeListUnwrapsResultAndMCPTextWrappers() throws {
+        let body = #"{"success":true,"total":1,"limit":100,"offset":0,"rows":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","name":"Desk wallet","updated_at":9}],"removed_ids":[]}"#
+        let wrapped = try NWCDirectoryPayload.decodeList(#"{"result":\#(body)}"#)
+        XCTAssertEqual(wrapped.entries.map(\.name), ["Desk wallet"])
+
+        let quoted = String(data: try JSONEncoder().encode(body), encoding: .utf8)!
+        let content = try NWCDirectoryPayload.decodeList(
+            #"[{"type":"text","text":\#(quoted)}]"#
+        )
+        XCTAssertEqual(content.entries.map(\.name), ["Desk wallet"])
+    }
+
+    func testCollectPagesReadsEveryAgenticPayPage() throws {
+        let first = try NWCDirectoryPayload.decodeListPage(
+            """
+            {"success":true,"total":3,"limit":2,"offset":0,"rows":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","name":"One","updated_at":1},{"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Two","updated_at":2}],"removed_ids":["cccccccc-cccc-4ccc-8ccc-cccccccccccc"]}
+            """
+        )
+        let second = try NWCDirectoryPayload.decodeListPage(
+            """
+            {"success":true,"total":3,"limit":2,"offset":2,"rows":[{"id":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","name":"Three","updated_at":3}],"removed_ids":["cccccccc-cccc-4ccc-8ccc-cccccccccccc"]}
+            """
+        )
+        XCTAssertTrue(NWCDirectoryPayload.hasMorePages(after: first, collected: first.entries.count))
+        XCTAssertFalse(NWCDirectoryPayload.hasMorePages(after: second, collected: 3))
+
+        let snapshot = NWCDirectoryPayload.collectPages([first, second])
+        XCTAssertEqual(snapshot.entries.map(\.name), ["One", "Two", "Three"])
+        XCTAssertEqual(snapshot.removedIds, ["cccccccc-cccc-4ccc-8ccc-cccccccccccc"])
+    }
+
+    func testOpenAppliesAFrontendRenameFromALaterPage() async throws {
+        let store = InMemoryNWCStore()
+        let uri = try NWCFixtures.uri()
+        let firstId = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+        let secondId = "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB"
+        try store.save(entry: NWCEntry(id: firstId, patronNpub: patron, name: "First"), connectionURI: uri)
+        try store.save(entry: NWCEntry(id: secondId, patronNpub: patron, name: "Old second"), connectionURI: uri)
+
+        let first = try NWCDirectoryPayload.decodeListPage(
+            """
+            {"success":true,"total":2,"limit":1,"offset":0,"rows":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","name":"First","updated_at":1}],"removed_ids":[]}
+            """
+        )
+        let second = try NWCDirectoryPayload.decodeListPage(
+            """
+            {"success":true,"total":2,"limit":1,"offset":1,"rows":[{"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Desk wallet","updated_at":2}],"removed_ids":[]}
+            """
+        )
+        let client = FakeNWCDirectoryClient(
+            snapshot: NWCDirectoryPayload.collectPages([first, second])
+        )
+        let pending = pendingStore()
+        pending.recordSuccess(
+            entries: [
+                NWCDirectoryEntry(id: firstId, name: "First"),
+                NWCDirectoryEntry(id: secondId, name: "Old second"),
+            ],
+            patronNpub: patron
+        )
+
+        let sync = NWCDirectorySync(store: store, client: client, pending: pending)
+        let outcome = await sync.refreshOnOpen(patronNpub: patron)
+
+        XCTAssertFalse(outcome.pendingUpload)
+        XCTAssertEqual(Set(outcome.entries.map(\.name)), ["First", "Desk wallet"])
+        XCTAssertEqual(store.storedURI(patronNpub: patron, entryId: secondId), uri)
+        XCTAssertEqual(Set(client.synced.last?.map(\.name) ?? []), ["First", "Desk wallet"])
+    }
+
+    func testOpenDeletesAFrontendRemovalWhenIdsDifferOnlyByCase() async throws {
+        let store = InMemoryNWCStore()
+        let keepURI = try NWCFixtures.uri()
+        let dropURI = try NWCFixtures.uri()
+        let keepId = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+        let dropId = "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB"
+        try store.save(entry: NWCEntry(id: keepId, patronNpub: patron, name: "Keep"), connectionURI: keepURI)
+        try store.save(entry: NWCEntry(id: dropId, patronNpub: patron, name: "Drop"), connectionURI: dropURI)
+
+        let page = try NWCDirectoryPayload.decodeListPage(
+            """
+            {"success":true,"total":1,"limit":20,"offset":0,"rows":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","name":"Keep","updated_at":1}],"removed_ids":["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]}
+            """
+        )
+        let client = FakeNWCDirectoryClient(snapshot: page.snapshot)
+        let sync = NWCDirectorySync(store: store, client: client, pending: pendingStore())
+        let outcome = await sync.refreshOnOpen(patronNpub: patron)
+
+        XCTAssertEqual(outcome.entries.map(\.id), [keepId])
+        XCTAssertEqual(store.storedURI(patronNpub: patron, entryId: keepId), keepURI)
+        XCTAssertNil(store.storedURI(patronNpub: patron, entryId: dropId))
     }
 
     func testOpenAppliesFrontendRenameAndKeepsTheConnectionString() async throws {

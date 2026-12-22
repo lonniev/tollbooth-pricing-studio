@@ -23,6 +23,34 @@ public struct NWCDirectorySnapshot: Equatable, Sendable {
     }
 }
 
+/// One page of `agentic_pay_list_nwc_entries`, matching Agentic Pay's
+/// `{success, total, limit, offset, rows, removed_ids}` body.
+public struct NWCDirectoryPage: Equatable, Sendable {
+    public var entries: [NWCDirectoryEntry]
+    public var removedIds: [String]
+    public var total: Int
+    public var limit: Int
+    public var offset: Int
+
+    public init(
+        entries: [NWCDirectoryEntry],
+        removedIds: [String],
+        total: Int,
+        limit: Int,
+        offset: Int
+    ) {
+        self.entries = entries
+        self.removedIds = removedIds
+        self.total = total
+        self.limit = limit
+        self.offset = offset
+    }
+
+    public var snapshot: NWCDirectorySnapshot {
+        NWCDirectorySnapshot(entries: entries, removedIds: removedIds)
+    }
+}
+
 public enum NWCDirectoryFailure: Error, Equatable, LocalizedError, Sendable {
     case invalidResponse
     case rejected(String)
@@ -41,6 +69,8 @@ public enum NWCDirectoryPayload {
     public static let listTool = "agentic_pay_list_nwc_entries"
     public static let syncTool = "agentic_pay_sync_nwc_entries"
     public static let endpoint = URL(string: "https://agentic-pay-mcp.fastmcp.app/mcp")!
+    /// Agentic Pay's maximum page size for `agentic_pay_list_nwc_entries`.
+    public static let maxPageSize = 100
 
     public static func entries(from local: [NWCEntry]) -> [NWCDirectoryEntry] {
         local.map { NWCDirectoryEntry(id: $0.id, name: $0.name) }
@@ -64,10 +94,15 @@ public enum NWCDirectoryPayload {
         return text
     }
 
-    public static func decodeList(_ text: String) throws -> NWCDirectorySnapshot {
-        let json = try object(from: text)
+    /// Reads one Agentic Pay list page. The body uses `rows`, not `entries`.
+    /// A missing `rows` array is an error, so a mismatched shape is not
+    /// treated as an empty list.
+    public static func decodeListPage(_ text: String) throws -> NWCDirectoryPage {
+        let json = try directoryObject(from: text)
         try throwIfRejected(json)
-        let rows = json["entries"] as? [[String: Any]] ?? []
+        guard let rows = json["rows"] as? [[String: Any]] else {
+            throw NWCDirectoryFailure.invalidResponse
+        }
         let entries = try rows.map { row -> NWCDirectoryEntry in
             guard let id = row["id"] as? String, !id.isEmpty,
                   let name = row["name"] as? String else {
@@ -77,19 +112,64 @@ public enum NWCDirectoryPayload {
             try rejectConnectionMaterial(name)
             return NWCDirectoryEntry(id: id, name: name)
         }
-        let removed = stringList(json["removed_ids"])
-            ?? stringList(json["removedIds"])
-            ?? stringList(json["removed"])
-            ?? []
+        let removed = stringList(json["removed_ids"]) ?? []
         for id in removed {
             try rejectConnectionMaterial(id)
+        }
+        let total = intValue(json["total"]) ?? entries.count
+        let limit = intValue(json["limit"]) ?? entries.count
+        let offset = intValue(json["offset"]) ?? 0
+        return NWCDirectoryPage(
+            entries: entries,
+            removedIds: removed,
+            total: total,
+            limit: limit,
+            offset: offset
+        )
+    }
+
+    /// Joins every list page into one snapshot. `removed_ids` is the same
+    /// full set on each page; ids are unioned.
+    public static func collectPages(_ pages: [NWCDirectoryPage]) -> NWCDirectorySnapshot {
+        var entries: [NWCDirectoryEntry] = []
+        var seen = Set<String>()
+        var removed: [String] = []
+        var removedSeen = Set<String>()
+        for page in pages {
+            for entry in page.entries {
+                let key = entry.id.lowercased()
+                if seen.insert(key).inserted {
+                    entries.append(entry)
+                }
+            }
+            for id in page.removedIds {
+                let key = id.lowercased()
+                if removedSeen.insert(key).inserted {
+                    removed.append(id)
+                }
+            }
         }
         return NWCDirectorySnapshot(entries: entries, removedIds: removed)
     }
 
+    public static func decodeList(_ text: String) throws -> NWCDirectorySnapshot {
+        try decodeListPage(text).snapshot
+    }
+
+    /// Sync returns the same list shape as list, with `limit` set to the
+    /// maximum page size. Success is enough; the next open lists again.
     public static func decodeSync(_ text: String) throws {
-        let json = try object(from: text)
+        let json = try directoryObject(from: text)
         try throwIfRejected(json)
+        if json["rows"] != nil {
+            _ = try decodeListPage(text)
+        }
+    }
+
+    /// True when another list page is needed after `page`.
+    public static func hasMorePages(after page: NWCDirectoryPage, collected: Int) -> Bool {
+        if page.entries.isEmpty { return false }
+        return collected < page.total
     }
 
     public static func containsConnectionMaterial(_ text: String) -> Bool {
@@ -105,12 +185,53 @@ public enum NWCDirectoryPayload {
         }
     }
 
-    private static func object(from text: String) throws -> [String: Any] {
-        guard let data = text.data(using: .utf8),
-              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+    /// Pricing Studio's MCP client returns the tool's text body. FastMCP
+    /// normally puts the JSON object there. If the text is a JSON string, a
+    /// `{result: ...}` wrapper, or an MCP content array, unwrap to the object
+    /// Agentic Pay returned.
+    static func directoryObject(from text: String) throws -> [String: Any] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = trimmed.data(using: .utf8) else {
             throw NWCDirectoryFailure.invalidResponse
         }
-        return json
+        let parsed = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+        return try unwrap(parsed)
+    }
+
+    private static func unwrap(_ value: Any) throws -> [String: Any] {
+        if let text = value as? String {
+            return try directoryObject(from: text)
+        }
+        if let rows = value as? [[String: Any]] {
+            for row in rows {
+                if let nested = row["text"] as? String {
+                    return try directoryObject(from: nested)
+                }
+            }
+            throw NWCDirectoryFailure.invalidResponse
+        }
+        guard let json = value as? [String: Any] else {
+            throw NWCDirectoryFailure.invalidResponse
+        }
+        if json["rows"] != nil || json["success"] != nil || json["removed_ids"] != nil {
+            return json
+        }
+        if let result = json["result"] {
+            return try unwrap(result)
+        }
+        if let structured = json["structuredContent"] {
+            return try unwrap(structured)
+        }
+        if let content = json["content"] {
+            return try unwrap(content)
+        }
+        throw NWCDirectoryFailure.invalidResponse
+    }
+
+    private static func intValue(_ value: Any?) -> Int? {
+        if let number = value as? Int { return number }
+        if let number = value as? NSNumber { return number.intValue }
+        return nil
     }
 
     private static func throwIfRejected(_ json: [String: Any]) throws {
@@ -142,15 +263,20 @@ public enum NWCDirectoryReconcile {
         lastSyncedNames: [String: String],
         pendingUpload: Bool
     ) throws {
-        let removed = Set(snapshot.removedIds)
-        for id in removed {
-            try store.delete(patronNpub: patronNpub, entryId: id)
+        // Agentic Pay lowercases UUID entry ids. Local Keychain ids keep the
+        // case Pricing Studio stored, so matching ignores case.
+        let removed = Set(snapshot.removedIds.map { $0.lowercased() })
+        for entry in try store.list(patronNpub: patronNpub) where removed.contains(entry.id.lowercased()) {
+            try store.delete(patronNpub: patronNpub, entryId: entry.id)
         }
 
-        let remoteNames = Dictionary(uniqueKeysWithValues: snapshot.entries.map { ($0.id, $0.name) })
+        var remoteNames: [String: String] = [:]
+        for remote in snapshot.entries {
+            remoteNames[remote.id.lowercased()] = remote.name
+        }
         for entry in try store.list(patronNpub: patronNpub) {
-            guard !removed.contains(entry.id) else { continue }
-            guard let remoteName = remoteNames[entry.id] else { continue }
+            guard !removed.contains(entry.id.lowercased()) else { continue }
+            guard let remoteName = remoteNames[entry.id.lowercased()] else { continue }
             let trimmed = remoteName.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, trimmed != entry.name else { continue }
 

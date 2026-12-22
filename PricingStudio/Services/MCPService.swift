@@ -2808,12 +2808,20 @@ extension MCPService {
 
     /// Lists this patron's NWC ids and names on Agentic Pay, plus ids the
     /// frontend removed. The request is signed as the patron.
-    func callListNWCEntries(patronNpub: String) async throws -> String {
+    func callListNWCEntries(
+        patronNpub: String,
+        limit: Int = NWCDirectoryPayload.maxPageSize,
+        offset: Int = 0
+    ) async throws -> String {
         try await callNWCDirectoryTool(
             toolName: NWCDirectoryPayload.listTool,
             patronNpub: patronNpub,
-            arguments: ["npub": .string(patronNpub)],
-            logDetail: "list ids and names for \(patronNpub.prefix(12))…"
+            arguments: [
+                "npub": .string(patronNpub),
+                "limit": .int(limit),
+                "offset": .int(offset),
+            ],
+            logDetail: "list ids and names for \(patronNpub.prefix(12))… limit \(limit) offset \(offset)"
         )
     }
 
