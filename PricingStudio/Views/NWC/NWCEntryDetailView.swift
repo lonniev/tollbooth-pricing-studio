@@ -124,7 +124,7 @@ struct NWCEntryDetailView: View {
         defer { isTesting = false }
         do {
             entry = try await NWCAppClient.catalog().test(patronNpub: patronNpub, entryId: entryId)
-            onChanged()
+            reload()
         } catch {
             reload()
             failure = (error as? NWCFailure)?.errorDescription ?? error.localizedDescription

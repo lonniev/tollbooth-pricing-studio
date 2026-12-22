@@ -6,6 +6,7 @@ struct PatronNWCSection: View {
     let patronNpub: String
     @State private var entries: [NWCEntry] = []
     @State private var loadFailed = false
+    @State private var pendingUpload = false
     @State private var showingAdd = false
     @State private var selected: NWCEntry?
 
@@ -15,7 +16,7 @@ struct PatronNWCSection: View {
                 Label("Couldn't read NWC connections", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.red)
                     .accessibilityLabel("Couldn't read NWC connections")
-                Button("Retry") { reload() }
+                Button("Retry") { Task { await refreshOnOpen() } }
                     .frame(minHeight: 44)
             } else if entries.isEmpty {
                 Text("No NWC connections")
@@ -32,6 +33,14 @@ struct PatronNWCSection: View {
                 }
             }
 
+            if pendingUpload {
+                Label("Not sent to Agentic Pay", systemImage: "exclamationmark.icloud")
+                    .foregroundStyle(.orange)
+                    .accessibilityLabel("Not sent to Agentic Pay")
+                Button("Retry") { Task { await refreshOnOpen() } }
+                    .frame(minHeight: 44)
+            }
+
             Button {
                 showingAdd = true
             } label: {
@@ -41,16 +50,19 @@ struct PatronNWCSection: View {
         } header: {
             Text("Nostr Wallet Connect (NWC)")
         }
-        .onAppear(perform: reload)
+        .onAppear {
+            reloadLocal()
+            Task { await refreshOnOpen() }
+        }
         .sheet(isPresented: $showingAdd) {
             AddNWCConnectionSheet(patronNpub: patronNpub) {
-                reload()
+                Task { await syncAfterLocalChange() }
             }
         }
-        .sheet(item: $selected) { entry in
+        .sheet(item: $selected, onDismiss: { reloadLocal() }) { entry in
             NavigationStack {
                 NWCEntryDetailView(patronNpub: patronNpub, entryId: entry.id) {
-                    reload()
+                    Task { await syncAfterLocalChange() }
                 }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -61,13 +73,33 @@ struct PatronNWCSection: View {
         }
     }
 
-    private func reload() {
+    private func reloadLocal() {
         do {
             entries = try NWCAppClient.catalog().entries(forPatron: patronNpub)
             loadFailed = false
+            pendingUpload = NWCAppClient.pendingUpload(patronNpub: patronNpub)
         } catch {
             loadFailed = true
         }
+    }
+
+    @MainActor
+    private func refreshOnOpen() async {
+        let outcome = await NWCAppClient.directory().refreshOnOpen(patronNpub: patronNpub)
+        apply(outcome)
+    }
+
+    @MainActor
+    private func syncAfterLocalChange() async {
+        reloadLocal()
+        let outcome = await NWCAppClient.directory().syncAfterLocalChange(patronNpub: patronNpub)
+        apply(outcome)
+    }
+
+    private func apply(_ outcome: NWCDirectorySyncOutcome) {
+        entries = outcome.entries
+        pendingUpload = outcome.pendingUpload
+        loadFailed = false
     }
 
     private func rowAccessibility(_ entry: NWCEntry) -> String {
