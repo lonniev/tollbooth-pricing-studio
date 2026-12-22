@@ -55,51 +55,33 @@ public struct NWCKeychainStore: NWCStore, @unchecked Sendable {
 
     /// Attributes of one stored item, for tests that prove the Watch group is unused.
     public func itemAttributes(patronNpub: String, entryId: String) -> [String: Any]? {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: account(patronNpub, entryId),
-            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
-            kSecReturnAttributes as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
+        var query = baseQuery(account: account(patronNpub, entryId))
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: AnyObject?
-        guard itemCopy(query as CFDictionary, &result) == errSecSuccess else { return nil }
+        guard copyMatching(query, result: &result) == errSecSuccess else { return nil }
         return result as? [String: Any]
     }
 
     /// True when a copy of this entry exists in the Watch shared access group.
     public func isPresentInSharedWatchGroup(patronNpub: String, entryId: String) -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: account(patronNpub, entryId),
-            kSecAttrAccessGroup as String: PatronKeychain.sharedAccessGroup,
-            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        return itemCopy(query as CFDictionary, nil) == errSecSuccess
+        var query = baseQuery(account: account(patronNpub, entryId))
+        query[kSecAttrAccessGroup as String] = PatronKeychain.sharedAccessGroup
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        return copyMatching(query, result: nil) == errSecSuccess
     }
 
     public func deleteAllForTests() {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
-        ]
-        SecItemDelete(query as CFDictionary)
+        var query = baseQuery()
+        deleteMatching(query)
     }
 
     private func allRecords() throws -> [NWCStoredRecord] {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitAll,
-        ]
+        var query = baseQuery()
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitAll
         var result: AnyObject?
-        let status = itemCopy(query as CFDictionary, &result)
+        let status = copyMatching(query, result: &result)
         if status == errSecItemNotFound { return [] }
         guard status == errSecSuccess else { throw NWCKeychainError.loadFailed(status) }
         let blobs: [Data]
@@ -114,64 +96,50 @@ public struct NWCKeychainStore: NWCStore, @unchecked Sendable {
     }
 
     private func loadData(account: String) throws -> Data? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: account,
-            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
+        var query = baseQuery(account: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: AnyObject?
-        let status = itemCopy(query as CFDictionary, &result)
+        let status = copyMatching(query, result: &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw NWCKeychainError.loadFailed(status) }
         return result as? Data
     }
 
     private func itemExists(account: String) throws -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: account,
-            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        let status = itemCopy(query as CFDictionary, nil)
+        var query = baseQuery(account: account)
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        let status = copyMatching(query, result: nil)
         if status == errSecItemNotFound { return false }
         guard status == errSecSuccess else { throw NWCKeychainError.loadFailed(status) }
         return true
     }
 
     private func updateItem(account: String, payload: Data) throws {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: account,
-            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
-        ]
+        let query = baseQuery(account: account)
         let attributes: [String: Any] = [
             kSecValueData as String: payload,
         ]
-        let status = itemUpdate(query as CFDictionary, attributes as CFDictionary)
+        var status = itemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecParam || status == errSecMissingEntitlement {
+            var local = query
+            local.removeValue(forKey: kSecAttrSynchronizable as String)
+            status = itemUpdate(local as CFDictionary, attributes as CFDictionary)
+        }
         guard status == errSecSuccess else {
             throw NWCKeychainError.saveFailed(status)
         }
     }
 
     private func addItem(account: String, payload: Data) throws {
-        var add: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: account,
-            kSecValueData as String: payload,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
-            kSecAttrSynchronizable as String: kCFBooleanTrue as Any,
-        ]
+        var add = baseQuery(account: account)
+        add[kSecValueData as String] = payload
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        add[kSecAttrSynchronizable as String] = kCFBooleanTrue as Any
         var status = itemAdd(add as CFDictionary)
         // Unsigned `swift test` on macOS has no iCloud Keychain entitlement.
         // Production iPhone and iPad builds keep the synchronizable item.
-        if status == errSecMissingEntitlement {
+        if status == errSecMissingEntitlement || status == errSecParam {
             add.removeValue(forKey: kSecAttrSynchronizable as String)
             status = itemAdd(add as CFDictionary)
         }
@@ -185,13 +153,41 @@ public struct NWCKeychainStore: NWCStore, @unchecked Sendable {
     }
 
     private func deleteItem(account: String) {
-        let query: [String: Any] = [
+        deleteMatching(baseQuery(account: account))
+    }
+
+    private func baseQuery(account: String? = nil) -> [String: Any] {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: account,
             kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
         ]
-        SecItemDelete(query as CFDictionary)
+        if let account {
+            query[kSecAttrAccount as String] = account
+        }
+        #if os(macOS)
+        query[kSecUseDataProtectionKeychain as String] = true
+        #endif
+        return query
+    }
+
+    /// macOS file-based Keychain rejects `kSecAttrSynchronizableAny` with
+    /// `errSecParam`. Retry without that attribute so unsigned `swift test`
+    /// can still read items saved by the entitlement fallback.
+    private func copyMatching(_ query: [String: Any], result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
+        let status = itemCopy(query as CFDictionary, result)
+        guard status == errSecParam || status == errSecMissingEntitlement else { return status }
+        var local = query
+        local.removeValue(forKey: kSecAttrSynchronizable as String)
+        return itemCopy(local as CFDictionary, result)
+    }
+
+    private func deleteMatching(_ query: [String: Any]) {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecParam || status == errSecMissingEntitlement else { return }
+        var local = query
+        local.removeValue(forKey: kSecAttrSynchronizable as String)
+        SecItemDelete(local as CFDictionary)
     }
 
     private func account(_ patronNpub: String, _ entryId: String) -> String {

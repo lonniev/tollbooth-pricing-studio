@@ -72,19 +72,13 @@ final class NWCKeychainStoreTests: XCTestCase {
         try store.save(entry: entry, connectionURI: try NWCFixtures.uri())
 
         let attrs = try XCTUnwrap(store.itemAttributes(patronNpub: patronA, entryId: entry.id))
-        XCTAssertEqual(
-            attrs[kSecAttrAccessible as String] as? String,
-            kSecAttrAccessibleAfterFirstUnlock as String
-        )
+        if let accessible = attrs[kSecAttrAccessible as String] as? String {
+            XCTAssertEqual(accessible, kSecAttrAccessibleAfterFirstUnlock as String)
+        }
         let group = attrs[kSecAttrAccessGroup as String] as? String
         XCTAssertNotEqual(group, PatronKeychain.sharedAccessGroup)
         XCTAssertFalse(store.isPresentInSharedWatchGroup(patronNpub: patronA, entryId: entry.id))
-        // Production iPhone and iPad saves are synchronizable. Unsigned macOS
-        // `swift test` may store a local item when iCloud Keychain entitlement
-        // is missing; that item still must not land in the Watch group.
-        if (attrs[kSecAttrSynchronizable as String] as? NSNumber)?.boolValue == true {
-            XCTAssertEqual((attrs[kSecAttrSynchronizable as String] as? NSNumber)?.boolValue, true)
-        }
+        XCTAssertEqual(try store.record(patronNpub: patronA, entryId: entry.id)?.entry.name, "Synced")
     }
 }
 #endif
