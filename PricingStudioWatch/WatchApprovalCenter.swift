@@ -261,29 +261,26 @@ final class WatchApprovalCenter: ObservableObject {
         )
     }
 
-    /// The leading identity answered. If it is the pushed request, put that
-    /// row on the face now. This does not mark the refresh complete: the
-    /// rest of the roster is still walking, and an empty answer here is not
-    /// All Clear.
+    /// The leading identity answered. Every wrap that identity returned stays
+    /// in the queue, including ones the push did not name. If the named wrap
+    /// is in this batch, put it on the face now. This does not mark the
+    /// refresh complete: the rest of the roster is still walking, and an
+    /// empty answer here is not All Clear.
     func integratePriorityBatch(_ batch: WatchApprovalRoster.Batch, epoch: Int) {
         guard epoch == decisionEpoch, let focus = pendingFocus else { return }
         guard focus.isUnresolved || focus.state == .presented else { return }
-        guard batch.events.contains(where: { WatchPushPayload.sameEvent($0.id, focus.eventId) }) else { return }
         let roster = WatchKeyStore.loadRoster()
         let now = Date()
         resolved.prune(now: now)
         let owned = WatchApprovalRoster.merge([batch], hiding: resolved, now: now)
         let found = classify(owned, identities: roster.identities)
-            .filter { WatchPushPayload.sameEvent($0.eventId, focus.eventId) }
             .filter { !resolved.contains($0.eventId, now: now) }
-        guard !found.isEmpty else { return }
-        var next = items
-        for item in found where !next.contains(where: { WatchPushPayload.sameEvent($0.eventId, item.eventId) }) {
-            next.append(item)
+        if !found.isEmpty {
+            mergeLoaded(found)
+            assign(\.pairingNeeded, false)
+            assign(\.hasLoadedIdentities, true)
         }
-        assign(\.items, next.sorted { $0.expiresAt < $1.expiresAt })
-        assign(\.pairingNeeded, false)
-        assign(\.hasLoadedIdentities, true)
+        guard found.contains(where: { WatchPushPayload.sameEvent($0.eventId, focus.eventId) }) else { return }
         assign(\.hasCompletedRefresh, true)
         applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .found, now: now))
         if WatchApprovalTiming.stopRosterWhenEventFound {
@@ -802,11 +799,23 @@ final class WatchApprovalCenter: ObservableObject {
         }
         assign(\.pairingNeeded, false)
         // A pass that stopped early must not replace the queue with the keys
-        // it happened to finish. The pushed row was already inserted.
-        if rosterCoverage.isComplete, let next = WatchPollPresentation.replacementItems(
+        // it happened to finish. The pushed rows were already inserted.
+        // A resume that skipped a covered key keeps that key's wraps.
+        let incoming = mergedItems(report, roster: roster)
+        if rosterCoverage.isComplete, WatchPollPresentation.replacementItems(
             successfulKeyCount: report.batches.count,
-            merged: mergedItems(report, roster: roster)
-        ) {
+            merged: incoming
+        ) != nil {
+            let fetched = Set(report.batches.map(\.ownerNpub))
+            let next = WatchPendingQueue.applyingPoll(
+                existing: items,
+                fetchedOwners: fetched,
+                incoming: incoming,
+                ownerNpub: { $0.ownerNpub },
+                eventId: { $0.eventId },
+                hiding: resolved,
+                now: Date()
+            ).sorted { $0.expiresAt < $1.expiresAt }
             assign(\.items, next)
         }
         if report.batches.count > 0 {
@@ -1189,6 +1198,15 @@ final class WatchApprovalCenter: ObservableObject {
         assign(\.pairingNeeded, false)
         assign(\.faceNotice, nil as String?)
         let now = Date()
+        resolved.prune(now: now)
+        let owned = WatchApprovalRoster.merge(report.batches, hiding: resolved, now: now)
+        let found = classify(owned, identities: roster.identities)
+            .filter { !resolved.contains($0.eventId, now: now) }
+        // The named wrap is what the tap opens. Every other wrap this
+        // recipient still has pending stays in the queue.
+        if !found.isEmpty {
+            mergeLoaded(found)
+        }
         if resolved.contains(focus.eventId, now: now) {
             resolveFocus(focus.eventId)
             return
@@ -1200,21 +1218,23 @@ final class WatchApprovalCenter: ObservableObject {
             applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .absent, now: now))
             return
         }
-        resolved.prune(now: now)
-        let owned = WatchApprovalRoster.merge(report.batches, hiding: resolved, now: now)
-        let found = classify(owned, identities: roster.identities)
-            .filter { WatchPushPayload.sameEvent($0.eventId, focus.eventId) }
-            .filter { !resolved.contains($0.eventId, now: now) }
-        if found.isEmpty {
+        if !found.contains(where: { WatchPushPayload.sameEvent($0.eventId, focus.eventId) }) {
             applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .decryptFailed, now: now))
             return
         }
-        var next = items
-        for item in found where !next.contains(where: { WatchPushPayload.sameEvent($0.eventId, item.eventId) }) {
-            next.append(item)
-        }
-        assign(\.items, next.sorted { $0.expiresAt < $1.expiresAt })
         applyFocus(WatchPendingFocusMachine.reduce(pendingFocus, .found, now: now))
+    }
+
+    /// Add newly classified wraps without dropping ones already loaded.
+    private func mergeLoaded(_ incoming: [WatchApprovalItem]) {
+        let next = WatchPendingQueue.merging(
+            existing: items,
+            incoming: incoming,
+            eventId: { $0.eventId },
+            hiding: resolved,
+            now: Date()
+        ).sorted { $0.expiresAt < $1.expiresAt }
+        assign(\.items, next)
     }
 
     private var shouldFocusFetch: Bool {

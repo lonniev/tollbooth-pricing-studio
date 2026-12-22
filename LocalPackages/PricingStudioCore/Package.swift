@@ -15,7 +15,8 @@ import PackageDescription
 // the pushed-request payload (WatchPushPayload), the persisted pending-focus
 // state machine (WatchPendingFocus) that remembers why a push just buzzed,
 // the roster walk that resumes uncovered keys and spaces full passes
-// (WatchRosterCadence), and the register ledger,
+// (WatchRosterCadence), the pending queue that keeps every wrap a later
+// push did not name (WatchPendingQueue), and the register ledger,
 // the Watch build line and TestFlight update
 // notice (WatchBuildInfo), screening mismatched npub/nsec pairs
 // (PatronIdentityFilter), Watch face copy (WatchAllowAccessFace), Grant Proxy

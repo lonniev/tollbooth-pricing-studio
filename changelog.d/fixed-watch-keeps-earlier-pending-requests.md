@@ -1,0 +1,1 @@
+- When two or more Secure Courier approval requests arrive close together, the Watch keeps every still-pending request. Approving or declining the latest one shows the next request that is still waiting, and All Clear appears only when none remain.
