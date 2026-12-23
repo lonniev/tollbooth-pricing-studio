@@ -11,7 +11,7 @@ final class WatchRestartTests: XCTestCase {
     func testClearedMemoryDropsTheFaceTheQueueAndRememberedDecisions() {
         let before = WatchSessionMemory(
             itemCount: 2,
-            faceNotice: "Couldn't reach Grant Proxy. Your Watch will try again.",
+            faceNotice: "Couldn't reach Tollbooth DPYC. Your Watch will try again.",
             outcomeNote: "Granted for 2 hours.",
             submittingEventId: "event-1",
             resolvedEventIds: ["event-1", "event-2"],

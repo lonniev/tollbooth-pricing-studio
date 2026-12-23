@@ -1,6 +1,6 @@
 import Foundation
 
-/// Wording for the Watch Grant Proxy screen.
+/// Wording for the Watch approval face.
 ///
 /// Technical Watchifier failures, and a saved key that was skipped, stay in
 /// `watchifier.lastError`. The strings here are the only ones that belong on
@@ -8,7 +8,12 @@ import Foundation
 /// the person can act on.
 public enum WatchAllowAccessFace {
 
-    public static let screenTitle = "Grant Proxy?"
+    /// Header on checking, opening, pairing, queue, confirmation, notice,
+    /// and All Clear. A loaded decision uses `grantScreenTitle` or
+    /// `paymentScreenTitle`.
+    public static let screenTitle = "Tollbooth DPYC..."
+    /// Header once an npub-proof request is on the decision screen.
+    public static let grantScreenTitle = "Grant Proxy?"
     public static let allClearTitle = "All Clear"
     public static let allClearBody = "No access requests right now. When an app asks for your sign-off, your Watch will tap you here."
 
@@ -50,7 +55,14 @@ public enum WatchAllowAccessFace {
 
     public static let declined = "Declined."
 
+    /// Header once a `payment_approval` request is on the decision screen.
     public static let paymentScreenTitle = "Approve Payment?"
+
+    /// Title for a loaded decision. Grant and payment keep their own words.
+    public static func decisionScreenTitle(isPayment: Bool) -> String {
+        isPayment ? paymentScreenTitle : grantScreenTitle
+    }
+
     public static let paymentApprove = "Approve"
     public static let paymentDeny = "Deny"
     public static let paymentDryRun = "Dry run"
@@ -75,9 +87,9 @@ public enum WatchAllowAccessFace {
     public static let notificationRegistrationFailed = "This Watch couldn't register for notifications."
 
     private static let signInFailed = "Sign-in didn't go through. Check the saved keys on your iPhone."
-    private static let unreachable = "Couldn't reach Grant Proxy. Your Watch will try again."
-    private static let unavailable = "Grant Proxy is unavailable right now. Your Watch will try again."
-    private static let unreadable = "The reply from Grant Proxy couldn't be read."
+    private static let unreachable = "Couldn't reach Tollbooth DPYC. Your Watch will try again."
+    private static let unavailable = "Tollbooth DPYC is unavailable right now. Your Watch will try again."
+    private static let unreadable = "The reply from Tollbooth DPYC couldn't be read."
     private static let generic = "Something went wrong. Your Watch will try again."
 
     public static func isDecision(_ text: String) -> Bool {
@@ -139,7 +151,7 @@ public enum WatchAllowAccessFace {
     }
 }
 
-/// Whether Grant Proxy copy fits a watch face.
+/// Whether Watch face copy fits a watch face.
 ///
 /// Widths are the full 41 / 45 / 49 mm point sizes. `horizontalChrome` is
 /// the resting stack's 4 pt padding on each side plus about 8 pt of bezel

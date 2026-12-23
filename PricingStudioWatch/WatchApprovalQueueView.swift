@@ -416,7 +416,7 @@ struct WatchApprovalDetailView: View {
         }
         .safeAreaInset(edge: .top, spacing: 4) {
             WatchGrantProxyTitle(
-                title: WatchAllowAccessFace.paymentScreenTitle,
+                title: WatchAllowAccessFace.decisionScreenTitle(isPayment: true),
                 onBack: onBack,
                 onRestart: { Task { await center.restart() } },
                 restartDisabled: center.isRestarting
@@ -493,6 +493,7 @@ struct WatchApprovalDetailView: View {
         }
         .safeAreaInset(edge: .top, spacing: 4) {
             WatchGrantProxyTitle(
+                title: WatchAllowAccessFace.decisionScreenTitle(isPayment: false),
                 onBack: onBack,
                 onRestart: { Task { await center.restart() } },
                 restartDisabled: center.isRestarting
@@ -586,7 +587,8 @@ private struct WatchGrantProxyTitle: View {
             Text(title)
                 .font(.headline)
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.55)
+                .allowsTightening(true)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
             if let onRestart {
