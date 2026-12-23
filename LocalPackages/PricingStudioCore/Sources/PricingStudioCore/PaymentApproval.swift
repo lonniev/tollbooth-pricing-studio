@@ -359,7 +359,11 @@ public enum PaymentApproval {
     }
 
     static func isHex64(_ value: String) -> Bool {
-        value.count == 64 && value.unicodeScalars.allSatisfy { CharacterSet.hexDigits.contains($0) }
+        value.count == 64 && value.unicodeScalars.allSatisfy { scalar in
+            (scalar >= "0" && scalar <= "9")
+                || (scalar >= "a" && scalar <= "f")
+                || (scalar >= "A" && scalar <= "F")
+        }
     }
 
     static func hexData(_ hex: String) -> Data? {
