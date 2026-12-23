@@ -91,6 +91,7 @@ final class DMPollingService {
         if pollingTask != nil { return }
         requestNotificationPermission()
         startSubscriptions(modelContext: modelContext)
+        Task { await WatchifierPhoneRegistrar.registerIfReady() }
         TrafficLogger.shared.log(.outbound, label: "DM Poll Start", detail: "Background polling started (\(Int(pollInterval))s interval, subs=\(subscriptionsActive))")
 
         pollingTask = Task {
@@ -118,19 +119,21 @@ final class DMPollingService {
                         if self.isFirstPoll { self.isFirstPoll = false }
                     } else {
                         // Use Task.detached to GUARANTEE no MainActor inheritance
+                        let processed = PaymentApprovalCoordinator.shared.processedConsentEventIds()
                         let results = await Task.detached {
                             await dmPollEntities(
                                 entities: entities,
                                 timestamps: timestamps,
-                                cycle: cycle
+                                cycle: cycle,
+                                processedConsentIds: processed
                             )
                         }.value
 
                         if self.isFirstPoll {
-                            self.applyTimestampsOnly(results)
+                            await self.applyTimestampsOnly(results)
                             self.isFirstPoll = false
                         } else {
-                            self.applyResults(results)
+                            await self.applyResults(results)
                         }
                     }
                 }
@@ -189,15 +192,22 @@ final class DMPollingService {
         pollCycle += 1
         let cycle = pollCycle
         let timestamps = lastSeenTimestamps
-        // iOS grants a BGAppRefreshTask only ~30s. Cap the whole drain well
-        // under that so it completes and signals the OS cleanly, instead of
-        // racing the per-entity 45s fetch timeout and getting watchdog-killed.
+        let processed = PaymentApprovalCoordinator.shared.processedConsentEventIds()
+        // iOS grants a BGAppRefreshTask only ~30s. Cap the relay fetch so
+        // remaining time can finish NWC payment and the signed reply before
+        // the wake completion handler returns.
         let results: [DMPollResult] = await Task.detached {
-            (try? await withThrowingTimeout(seconds: 20) {
-                await dmPollEntities(entities: entities, timestamps: timestamps, cycle: cycle)
+            (try? await withThrowingTimeout(seconds: 15) {
+                await dmPollEntities(
+                    entities: entities,
+                    timestamps: timestamps,
+                    cycle: cycle,
+                    processedConsentIds: processed,
+                    mergeAllRelays: true
+                )
             }) ?? []
         }.value
-        applyBackgroundResults(results, priorWatermarks: timestamps)
+        await applyBackgroundResults(results, priorWatermarks: timestamps)
         lastPollAt = Date()
     }
 
@@ -222,10 +232,17 @@ final class DMPollingService {
         let timestamps = lastSeenTimestamps
         TrafficLogger.shared.log(.outbound, label: "Catch-up",
                                  detail: "\(entities.count) npub\(entities.count == 1 ? "" : "s") on foreground")
+        let processed = PaymentApprovalCoordinator.shared.processedConsentEventIds()
         let results: [DMPollResult] = await Task.detached {
-            await dmPollEntities(entities: entities, timestamps: timestamps, cycle: cycle)
+            await dmPollEntities(
+                entities: entities,
+                timestamps: timestamps,
+                cycle: cycle,
+                processedConsentIds: processed,
+                mergeAllRelays: true
+            )
         }.value
-        applyBackgroundResults(results, priorWatermarks: timestamps)
+        await applyBackgroundResults(results, priorWatermarks: timestamps)
         lastPollAt = Date()
         let fresh = results.reduce(0) { $0 + $1.newCount }
         TrafficLogger.shared.log(.inbound, label: "Catch-up",
@@ -383,6 +400,7 @@ final class DMPollingService {
         // Snapshot the roster so the background refresh task can rebuild these
         // entities WITHOUT touching SwiftData (see backgroundEntities()).
         UserDefaults.standard.set(allNpubs, forKey: Self.knownNpubsKey)
+        WatchifierPhoneRegistrar.snapshotPatronNpubs(patrons.map(\.npub))
 
         return entitiesForNpubs(allNpubs)
     }
@@ -435,7 +453,7 @@ final class DMPollingService {
 
     // MARK: - Apply results (MainActor)
 
-    private func applyResults(_ results: [DMPollResult]) {
+    private func applyResults(_ results: [DMPollResult]) async {
         var updated = unreadCounts
         for r in results {
             // Dedup per-message against the durable store so a re-fetch of the
@@ -449,31 +467,49 @@ final class DMPollingService {
                     postLocalNotification(npub: r.npub, preview: "\(plainCount) new message\(plainCount == 1 ? "" : "s")")
                 }
             }
-            let lastSeen = lastSeenTimestamps[r.npub] ?? 0
-            if r.latestTimestamp > lastSeen {
-                lastSeenTimestamps[r.npub] = r.latestTimestamp
-                saveLastSeen()
-            }
-            processPaymentConsents(npub: r.npub, dms: r.newDMs)
+            await processPaymentConsents(npub: r.npub, dms: r.consentDMs)
+            advanceWatermark(for: r)
+            saveLastSeen()
         }
         unreadCounts = updated
         updateAppBadge()
     }
 
-    /// Watch consent self-DMs never appear in chat. Pay them here.
-    private func processPaymentConsents(npub: String, dms: [DecryptedDM]) {
+    /// Watch consent self-DMs never appear in chat. Pay them here and wait
+    /// until NWC and the signed reply finish.
+    private func processPaymentConsents(npub: String, dms: [DecryptedDM]) async {
         guard let nsec = KeychainService.loadNsec(forNpub: npub),
               let priv = try? NostrKeyService.privateKeyHexFromNsec(nsec),
               let pub = try? NostrKeyService.publicKeyHexFromNpub(npub) else { return }
-        for dm in dms where PaymentApproval.isConsentTraffic(content: dm.content, tags: dm.tags) {
-            Task {
-                await PaymentApprovalCoordinator.shared.handleIncomingConsent(
-                    dm: dm,
-                    patronNpub: npub,
-                    privateKeyHex: priv,
-                    publicKeyHex: pub
-                )
-            }
+        await PaymentApprovalCoordinator.shared.drainConsents(
+            dms: dms,
+            patronNpub: npub,
+            privateKeyHex: priv,
+            publicKeyHex: pub
+        )
+    }
+
+    /// Move the watermark forward, but never past a consent wrap that has
+    /// not been executed yet.
+    private func advanceWatermark(for result: DMPollResult) {
+        let processed = PaymentConsentEventStore(
+            ids: Array(PaymentApprovalCoordinator.shared.processedConsentEventIds())
+        )
+        let sightings = result.watermarkSightings
+        let current = lastSeenTimestamps[result.npub] ?? 0
+        let next = PaymentConsentInbox.watermark(
+            current: current,
+            sightings: sightings,
+            processed: processed
+        )
+        if next > current {
+            lastSeenTimestamps[result.npub] = next
+        } else if lastSeenTimestamps[result.npub] == nil, result.latestTimestamp > 0 {
+            lastSeenTimestamps[result.npub] = PaymentConsentInbox.watermark(
+                current: 0,
+                sightings: sightings,
+                processed: processed
+            )
         }
     }
 
@@ -508,7 +544,7 @@ final class DMPollingService {
     ///      background wake is a fresh, short-lived process that iOS suspends the
     ///      moment it finishes; without forcing the write, consecutive wakes load
     ///      the stale watermark and re-announce the same messages every time.
-    private func applyBackgroundResults(_ results: [DMPollResult], priorWatermarks: [String: Int]) {
+    private func applyBackgroundResults(_ results: [DMPollResult], priorWatermarks: [String: Int]) async {
         var updatedUnread = unreadCounts
         for r in results {
             let hadWatermark = priorWatermarks[r.npub] != nil
@@ -526,7 +562,10 @@ final class DMPollingService {
                     }
                 }
             }
-            processPaymentConsents(npub: r.npub, dms: r.newDMs)
+            // Consents run even on first sight: a Watch Approve that landed
+            // while Studio was closed must still pay, including wraps the
+            // watermark would otherwise treat as backlog.
+            await processPaymentConsents(npub: r.npub, dms: r.consentDMs)
             // Advance — or, on first sight, baseline — the watermark. The
             // baseline posts nothing by design (anti-backlog-dump), but it
             // must SAY so: an unlogged silent branch here once masqueraded
@@ -535,10 +574,7 @@ final class DMPollingService {
                 TrafficLogger.shared.log(.inbound, label: "Drain",
                                          detail: "\(r.npub.prefix(12))… baselined (first sight); \(r.newCount) backlog message\(r.newCount == 1 ? "" : "s") suppressed, next arrival notifies")
             }
-            let lastSeen = lastSeenTimestamps[r.npub] ?? 0
-            if r.latestTimestamp > lastSeen {
-                lastSeenTimestamps[r.npub] = r.latestTimestamp
-            }
+            advanceWatermark(for: r)
         }
         unreadCounts = updatedUnread
         updateAppBadge()
@@ -551,12 +587,11 @@ final class DMPollingService {
 
     /// First poll only: update timestamps without incrementing unread counts.
     /// This prevents stale messages from showing as "new" on app restart.
-    private func applyTimestampsOnly(_ results: [DMPollResult]) {
+    /// Consents still run: a Watch Approve is not a chat backlog item.
+    private func applyTimestampsOnly(_ results: [DMPollResult]) async {
         for r in results {
-            let lastSeen = lastSeenTimestamps[r.npub] ?? 0
-            if r.latestTimestamp > lastSeen {
-                lastSeenTimestamps[r.npub] = r.latestTimestamp
-            }
+            await processPaymentConsents(npub: r.npub, dms: r.consentDMs)
+            advanceWatermark(for: r)
         }
         saveLastSeen()
     }
@@ -779,6 +814,12 @@ struct DMPollResult: Sendable {
     /// notification layer classify proof challenges and post actionable
     /// approval banners from the background drain.
     let newDMs: [DecryptedDM]
+    /// Unprocessed Watch consent wraps, including ones at or behind the
+    /// watermark. A newer chat DM must not hide these.
+    let consentDMs: [DecryptedDM]
+    /// Every inbound sighting used to advance the watermark without skipping
+    /// an unprocessed consent.
+    let watermarkSightings: [PaymentConsentSighting]
     let totalEvents: Int
     let latestTimestamp: Int
 }
@@ -791,9 +832,11 @@ private struct PollTimeoutError: Error {}
 private func dmPollEntities(
     entities: [DMPollEntity],
     timestamps: [String: Int],
-    cycle: Int
+    cycle: Int,
+    processedConsentIds: Set<String> = [],
+    mergeAllRelays: Bool = false
 ) async -> [DMPollResult] {
-    let dmService = NostrDMService()
+    let dmService = mergeAllRelays ? NostrDMService.consentDrainService() : NostrDMService()
     let total = entities.count
 
     return await withTaskGroup(of: DMPollResult?.self) { group in
@@ -804,7 +847,9 @@ private func dmPollEntities(
                     index: index,
                     total: total,
                     timestamps: timestamps,
-                    dmService: dmService
+                    dmService: dmService,
+                    processedConsentIds: processedConsentIds,
+                    mergeAllRelays: mergeAllRelays
                 )
             }
         }
@@ -822,7 +867,9 @@ private func dmPollSingleEntity(
     index: Int,
     total: Int,
     timestamps: [String: Int],
-    dmService: NostrDMService
+    dmService: NostrDMService,
+    processedConsentIds: Set<String>,
+    mergeAllRelays: Bool
 ) async -> DMPollResult? {
     if Task.isCancelled { return nil }
 
@@ -846,7 +893,8 @@ private func dmPollSingleEntity(
             await dmService.fetchConversations(
                 privateKeyHex: privKeyHex,
                 publicKeyHex: pubKeyHex,
-                since: since
+                since: since,
+                mergeAllRelays: mergeAllRelays
             )
         }
         didTimeout = false
@@ -873,6 +921,9 @@ private func dmPollSingleEntity(
     var newCount = 0
     var newEventIds: [String] = []
     var newDMs: [DecryptedDM] = []
+    var consentDMs: [DecryptedDM] = []
+    var watermarkSightings: [PaymentConsentSighting] = []
+    var seenConsentIds = Set<String>()
     var latestTimestamp = lastSeen
     for (_, dms) in fetchResult {
         // `!dm.isFromMe` excludes our own sent-to-others messages; a self-notice
@@ -881,10 +932,22 @@ private func dmPollSingleEntity(
         for dm in dms where !dm.isFromMe
             || (dm.senderPubkeyHex == pubKeyHex && dm.recipientPubkeyHex == pubKeyHex) {
             let ts = Int(dm.createdAt.timeIntervalSince1970)
+            let isConsent = PaymentApproval.isConsentTraffic(content: dm.content, tags: dm.tags)
+            watermarkSightings.append(
+                PaymentConsentSighting(eventId: dm.rawEventId, createdAt: ts, isConsent: isConsent)
+            )
             if ts > lastSeen {
                 newCount += 1
                 newEventIds.append(dm.rawEventId)
                 newDMs.append(dm)
+            }
+            // Consents stay eligible after the watermark moves. Event-id
+            // dedupe, not timestamp, decides whether this wrap still needs
+            // a payment or a signed reply.
+            if isConsent,
+               !processedConsentIds.contains(dm.rawEventId),
+               seenConsentIds.insert(dm.rawEventId).inserted {
+                consentDMs.append(dm)
             }
             latestTimestamp = max(latestTimestamp, ts)
         }
@@ -895,7 +958,16 @@ private func dmPollSingleEntity(
         TrafficLogger.shared.log(.inbound, label: label, detail: "\(tag) \(totalEvents) events, \(newCount) new", npub: entity.npub)
     }
 
-    return DMPollResult(npub: entity.npub, newCount: newCount, newEventIds: newEventIds, newDMs: newDMs, totalEvents: totalEvents, latestTimestamp: latestTimestamp)
+    return DMPollResult(
+        npub: entity.npub,
+        newCount: newCount,
+        newEventIds: newEventIds,
+        newDMs: newDMs,
+        consentDMs: consentDMs,
+        watermarkSightings: watermarkSightings,
+        totalEvents: totalEvents,
+        latestTimestamp: latestTimestamp
+    )
 }
 
 /// Timeout that actually works: uses a detached timeout task + continuation.

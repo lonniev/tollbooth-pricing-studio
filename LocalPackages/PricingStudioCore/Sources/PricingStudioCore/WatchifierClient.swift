@@ -177,6 +177,30 @@ public struct WatchifierClient: Sendable {
         _ = try await perform(request, scrubbing: token)
     }
 
+    /// `POST /register` — hand Watchifier this iPhone or iPad APNs token.
+    ///
+    /// Watch registrations omit `platform` and stay on the snake_case Watch
+    /// body. Phone registrations send the camelCase contract Watchifier uses
+    /// to wake Pricing Studio after a Watch consent publish.
+    public func registerPhone(
+        deviceToken: String,
+        platform: WatchifierPhonePlatform,
+        environment: WatchifierEnvironment,
+        bundleId: String,
+        relays: [URL]
+    ) async throws {
+        let token = try Self.validateDeviceToken(deviceToken)
+        let body = WatchifierPhoneRegistration.makeBody(
+            deviceToken: token,
+            platform: platform,
+            environment: environment,
+            bundleId: bundleId,
+            relays: relays
+        )
+        let request = try makeRequest(method: "POST", path: "register", json: try encode(body))
+        _ = try await perform(request, scrubbing: token)
+    }
+
     /// `DELETE /register` — drop a previously registered Watch token.
     public func unregister(deviceToken: String) async throws {
         let token = try Self.validateDeviceToken(deviceToken)

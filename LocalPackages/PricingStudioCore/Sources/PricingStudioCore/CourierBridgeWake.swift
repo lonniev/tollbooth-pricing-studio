@@ -30,6 +30,10 @@ public enum CourierBridgeWake: Sendable {
     /// Default reason the Bridge uses for Secure Courier npub-proof wakes.
     public static let proofRequestReason = "proof_request"
 
+    /// Watchifier sends this reason when a Watch `payment_approval_consent`
+    /// publish should wake the patron's iPhone or iPad to drain and pay.
+    public static let paymentApprovalConsentReason = "payment_approval_consent"
+
     // MARK: - Recognition
 
     /// Whether a remote-notification `userInfo` is a lawful content-free Courier
