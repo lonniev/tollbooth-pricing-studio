@@ -93,9 +93,6 @@ struct MessageThreadView: View {
                                 isPending: chatVM.pendingMessageIds.contains(dm.id),
                                 missedRendezvous: chatVM.pinMissedEventIds.contains(dm.id),
                                 knownOperators: knownOperators,
-                                patronNpub: chatVM.currentIdentity?.npub ?? "",
-                                privateKeyHex: chatVM.currentIdentity?.privateKeyHex,
-                                publicKeyHex: chatVM.currentIdentity?.publicKeyHex ?? "",
                                 onSendCourierReply: { recipientHex, answered in
                                     Task {
                                         await chatVM.sendMessage(
@@ -105,7 +102,10 @@ struct MessageThreadView: View {
                                             pinnedRelay: answered.rendezvousRelay
                                         )
                                     }
-                                }
+                                },
+                                patronNpub: chatVM.currentIdentity?.npub ?? "",
+                                privateKeyHex: chatVM.currentIdentity?.privateKeyHex,
+                                publicKeyHex: chatVM.currentIdentity?.publicKeyHex ?? ""
                             )
                             .id(dm.id)
                             .modifier(MessageGestureModifier(
