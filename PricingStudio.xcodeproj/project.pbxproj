@@ -59,6 +59,8 @@
 		NWC000300000000000000B1 /* AddNWCConnectionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = NWC000300000000000000A1 /* AddNWCConnectionSheet.swift */; };
 		NWC000400000000000000B1 /* NWCEntryDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = NWC000400000000000000A1 /* NWCEntryDetailView.swift */; };
 		NWC000500000000000000B1 /* NWCQRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = NWC000500000000000000A1 /* NWCQRScannerView.swift */; };
+		PAY000100000000000000B1 /* PaymentApprovalCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = PAY000100000000000000A1 /* PaymentApprovalCard.swift */; };
+		PAY000200000000000000B1 /* PaymentApprovalCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = PAY000200000000000000A1 /* PaymentApprovalCoordinator.swift */; };
 		AA00000100000000000000CE /* TrafficLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000000FE /* TrafficLogView.swift */; };
 		AA00000100000000000001B1 /* Authority.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000001A1 /* Authority.swift */; };
 		AA00000100000000000001B2 /* AuthorityCollectionViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000001A2 /* AuthorityCollectionViewModel.swift */; };
@@ -504,6 +506,8 @@
 		NWC000300000000000000A1 /* AddNWCConnectionSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddNWCConnectionSheet.swift; sourceTree = "<group>"; };
 		NWC000400000000000000A1 /* NWCEntryDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NWCEntryDetailView.swift; sourceTree = "<group>"; };
 		NWC000500000000000000A1 /* NWCQRScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NWCQRScannerView.swift; sourceTree = "<group>"; };
+		PAY000100000000000000A1 /* PaymentApprovalCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentApprovalCard.swift; sourceTree = "<group>"; };
+		PAY000200000000000000A1 /* PaymentApprovalCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentApprovalCoordinator.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -664,6 +668,7 @@
 				AA00000100000000000000FD /* TrafficLogger.swift */,
 				AA0000010000000000000412 /* OpenRouterService.swift */,
 				AA0000010000000000000801 /* DMPollingService.swift */,
+				PAY000200000000000000A1 /* PaymentApprovalCoordinator.swift */,
 				AA00000100000000CBTK0001 /* CourierBridgeTokenStore.swift */,
 				AA00000100000000DEDU0001 /* EntityDeduplicator.swift */,
 				AA0000010000000000000F50 /* PatronBalancePreferences.swift */,
@@ -822,6 +827,7 @@
 				AA0000010000000000000253 /* ConversationListView.swift */,
 				AA0000010000000000000254 /* MessageThreadView.swift */,
 				AA0000010000000000000255 /* MessageBubble.swift */,
+				PAY000100000000000000A1 /* PaymentApprovalCard.swift */,
 				AA0000010000000000000256 /* ReplyComposer.swift */,
 				AA0000010000000000000257 /* ComposeMessageSheet.swift */,
 				AA0000010000000000000258 /* ChatFontPicker.swift */,
@@ -1301,6 +1307,7 @@
 				AA0000010000000000000243 /* ConversationListView.swift in Sources */,
 				AA0000010000000000000244 /* MessageThreadView.swift in Sources */,
 				AA0000010000000000000245 /* MessageBubble.swift in Sources */,
+				PAY000100000000000000B1 /* PaymentApprovalCard.swift in Sources */,
 				AA0000010000000000000246 /* ReplyComposer.swift in Sources */,
 				AA0000010000000000000247 /* ComposeMessageSheet.swift in Sources */,
 				AA0000010000000000000248 /* ChatFontPicker.swift in Sources */,
@@ -1330,6 +1337,7 @@
 				NC4600000000000000000012 /* NostrConnectViews.swift in Sources */,
 				AADD000100000000000000FE /* RelayView.swift in Sources */,
 				AA0000010000000000000811 /* DMPollingService.swift in Sources */,
+				PAY000200000000000000B1 /* PaymentApprovalCoordinator.swift in Sources */,
 				AA00000100000000CBTK0011 /* CourierBridgeTokenStore.swift in Sources */,
 				AA00000100000000DEDU0011 /* EntityDeduplicator.swift in Sources */,
 				AA0000010000000000000F51 /* PatronBalancePreferences.swift in Sources */,

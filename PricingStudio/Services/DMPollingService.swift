@@ -271,6 +271,16 @@ final class DMPollingService {
                     await MainActor.run {
                         // Always deliver to ChatViewModel for live conversation update
                         self.onLiveDM?(npub, dm)
+                        if PaymentApproval.isConsentTraffic(content: dm.content, tags: dm.tags) {
+                            Task {
+                                await PaymentApprovalCoordinator.shared.handleIncomingConsent(
+                                    dm: dm,
+                                    patronNpub: npub,
+                                    privateKeyHex: privKeyHex,
+                                    publicKeyHex: pubKeyHex
+                                )
+                            }
+                        }
 
                         // Only badge + notify for genuinely new inbound messages
                         // (not historical backfill, not our own sent messages)
@@ -290,8 +300,11 @@ final class DMPollingService {
                         }
                         self.lastPollAt = Date()
                         let isCourierLog = CourierPayload.isCourierTraffic(content: dm.content, tags: dm.tags)
+                        let preview = isCourierLog
+                            ? "content=[REDACTED courier]"
+                            : "content=\(NWCLogRedaction.redact(String(dm.content.prefix(40))))"
                         TrafficLogger.shared.log(.inbound, label: "Sub Event",
-                                                 detail: "\(npub.prefix(12))… kind=\(event.kind) isNew=\(isNew) isFromMe=\(dm.isFromMe) from=\(dm.senderPubkeyHex.prefix(8))… \(isCourierLog ? "content=[REDACTED courier]" : "content=\(String(dm.content.prefix(40)))")")
+                                                 detail: "\(npub.prefix(12))… kind=\(event.kind) isNew=\(isNew) isFromMe=\(dm.isFromMe) from=\(dm.senderPubkeyHex.prefix(8))… \(preview)")
                     }
                 }
             }
@@ -405,13 +418,17 @@ final class DMPollingService {
         updated[npub] = (updated[npub] ?? 0) + 1
         unreadCounts = updated
         updateAppBadge()
-        if let challenge = ProofApprovalService.classify(tags: dm.tags, requestId: dm.messageId) {
+        if PaymentApproval.isConsentTraffic(content: dm.content, tags: dm.tags) {
+            return
+        } else if let challenge = ProofApprovalService.classify(tags: dm.tags, requestId: dm.messageId) {
             // One-tap-approvable proof challenge → the actionable Wrist Approval banner.
             postApprovalNotification(npub: npub, dm: dm, challenge: challenge)
         } else {
             // Redact courier payloads — don't leak secrets in notifications or logs
             let isCourier = CourierPayload.isCourierTraffic(content: dm.content, tags: dm.tags)
-            let safePreview = isCourier ? "🔒 Secure Courier message" : String(dm.content.prefix(80))
+            let paymentPreview = PaymentApproval.chatPreview(content: dm.content, tags: dm.tags)
+            let safePreview = paymentPreview
+                ?? (isCourier ? "🔒 Secure Courier message" : String(dm.content.prefix(80)))
             postLocalNotification(npub: npub, preview: safePreview, dm: dm)
         }
     }
@@ -437,9 +454,27 @@ final class DMPollingService {
                 lastSeenTimestamps[r.npub] = r.latestTimestamp
                 saveLastSeen()
             }
+            processPaymentConsents(npub: r.npub, dms: r.newDMs)
         }
         unreadCounts = updated
         updateAppBadge()
+    }
+
+    /// Watch consent self-DMs never appear in chat. Pay them here.
+    private func processPaymentConsents(npub: String, dms: [DecryptedDM]) {
+        guard let nsec = KeychainService.loadNsec(forNpub: npub),
+              let priv = try? NostrKeyService.privateKeyHexFromNsec(nsec),
+              let pub = try? NostrKeyService.publicKeyHexFromNpub(npub) else { return }
+        for dm in dms where PaymentApproval.isConsentTraffic(content: dm.content, tags: dm.tags) {
+            Task {
+                await PaymentApprovalCoordinator.shared.handleIncomingConsent(
+                    dm: dm,
+                    patronNpub: npub,
+                    privateKeyHex: priv,
+                    publicKeyHex: pub
+                )
+            }
+        }
     }
 
     /// Post an actionable approval banner for every fresh proof challenge;
@@ -449,8 +484,13 @@ final class DMPollingService {
         let freshSet = Set(freshEventIds)
         var remaining = freshEventIds.count
         for dm in dms where freshSet.contains(dm.rawEventId) {
-            if let challenge = ProofApprovalService.classify(tags: dm.tags, requestId: dm.messageId) {
+            if PaymentApproval.isConsentTraffic(content: dm.content, tags: dm.tags) {
+                remaining -= 1
+            } else if let challenge = ProofApprovalService.classify(tags: dm.tags, requestId: dm.messageId) {
                 postApprovalNotification(npub: npub, dm: dm, challenge: challenge)
+                remaining -= 1
+            } else if PaymentApproval.parseRequest(content: dm.content, tags: dm.tags) != nil {
+                postLocalNotification(npub: npub, preview: "Payment approval", dm: dm)
                 remaining -= 1
             }
         }
@@ -486,6 +526,7 @@ final class DMPollingService {
                     }
                 }
             }
+            processPaymentConsents(npub: r.npub, dms: r.newDMs)
             // Advance — or, on first sight, baseline — the watermark. The
             // baseline posts nothing by design (anti-backlog-dump), but it
             // must SAY so: an unlogged silent branch here once masqueraded

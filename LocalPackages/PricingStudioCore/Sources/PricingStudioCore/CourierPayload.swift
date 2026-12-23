@@ -181,6 +181,7 @@ public struct CourierPayload: Sendable {
         tags.contains { $0.first == "form" }
             || replyFieldCount(content) != nil
             || content.contains("@@@")
+            || PaymentApproval.isCourierTraffic(content: content, tags: tags)
     }
 
     // MARK: - The text twin of a request

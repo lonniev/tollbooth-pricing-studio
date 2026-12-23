@@ -292,10 +292,15 @@ struct WatchApprovalQueueView: View {
 
     private func row(_ item: WatchApprovalItem) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(item.operatorName)
+            Text(item.isPayment
+                 ? WatchAllowAccessFace.paymentAmountLabel(
+                    sats: item.payment?.amountSats ?? 0,
+                    dryRun: item.payment?.dryRun ?? false
+                 )
+                 : item.operatorName)
                 .font(.headline)
                 .lineLimit(2)
-            Text(item.reason)
+            Text(item.isPayment ? item.operatorName : item.reason)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
@@ -342,6 +347,85 @@ struct WatchApprovalDetailView: View {
     }
 
     var body: some View {
+        if item.isPayment {
+            paymentBody
+        } else {
+            grantBody
+        }
+    }
+
+    private var paymentBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                if center.submittingEventId == nil, let note = center.outcomeNote {
+                    Text(note)
+                        .font(WatchAllowAccessFace.isDecision(note) ? .headline : .caption2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if item.payment?.dryRun == true {
+                    Text(WatchAllowAccessFace.paymentDryRun)
+                        .font(.caption2.bold())
+                        .foregroundStyle(.orange)
+                }
+                prominent(
+                    "Amount",
+                    WatchAllowAccessFace.paymentAmountLabel(
+                        sats: item.payment?.amountSats ?? 0,
+                        dryRun: item.payment?.dryRun ?? false
+                    ),
+                    .headline
+                )
+                prominent("Origin", item.operatorName, .body)
+                if !item.reason.isEmpty {
+                    prominent("Note", item.reason, .body)
+                }
+                if item.isExpired {
+                    Text(WatchAllowAccessFace.paymentExpired)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+                if center.submittingEventId == item.eventId {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                }
+                if center.submittingEventId == nil, let notice = center.faceNotice {
+                    Text(notice)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Button {
+                    center.beginApprove(item, duration: duration)
+                } label: {
+                    Text(WatchAllowAccessFace.paymentApprove)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!center.approveEnabled(for: item))
+                Button(role: .destructive) {
+                    center.reject(item)
+                } label: {
+                    Text(WatchAllowAccessFace.paymentDeny)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(.red)
+                .disabled(!center.declineEnabled(for: item))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .safeAreaInset(edge: .top, spacing: 4) {
+            WatchGrantProxyTitle(
+                title: WatchAllowAccessFace.paymentScreenTitle,
+                onBack: onBack,
+                onRestart: { Task { await center.restart() } },
+                restartDisabled: center.isRestarting
+            )
+            .background(.background)
+        }
+    }
+
+    private var grantBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 if center.submittingEventId == nil, let note = center.outcomeNote {
@@ -484,6 +568,7 @@ struct WatchApprovalDetailView: View {
 /// Screen title, 8 points below the watchOS clock. The words live in the
 /// view so they do not sit under a system navigation bar.
 private struct WatchGrantProxyTitle: View {
+    var title: String = WatchAllowAccessFace.screenTitle
     var onBack: (() -> Void)? = nil
     var onRestart: (() -> Void)? = nil
     var restartDisabled: Bool = false
@@ -498,7 +583,7 @@ private struct WatchGrantProxyTitle: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
             }
-            Text(WatchAllowAccessFace.screenTitle)
+            Text(title)
                 .font(.headline)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)

@@ -93,6 +93,9 @@ struct MessageThreadView: View {
                                 isPending: chatVM.pendingMessageIds.contains(dm.id),
                                 missedRendezvous: chatVM.pinMissedEventIds.contains(dm.id),
                                 knownOperators: knownOperators,
+                                patronNpub: chatVM.currentIdentity?.npub ?? "",
+                                privateKeyHex: chatVM.currentIdentity?.privateKeyHex,
+                                publicKeyHex: chatVM.currentIdentity?.publicKeyHex ?? "",
                                 onSendCourierReply: { recipientHex, answered in
                                     Task {
                                         await chatVM.sendMessage(
@@ -106,7 +109,10 @@ struct MessageThreadView: View {
                             )
                             .id(dm.id)
                             .modifier(MessageGestureModifier(
-                                isCourierInput: !dm.isFromMe && CourierPayload.parse(tags: dm.tags, requestId: dm.messageId) != nil,
+                                isCourierInput: !dm.isFromMe && (
+                                    CourierPayload.parse(tags: dm.tags, requestId: dm.messageId) != nil
+                                    || PaymentApproval.parseRequest(content: dm.content, tags: dm.tags) != nil
+                                ),
                                 onDelete: { Task { await chatVM.requestDeletion(eventIds: [dm.rawEventId]) } },
                                 onToggleSelect: { toggleSelection(dm.id) }
                             ))

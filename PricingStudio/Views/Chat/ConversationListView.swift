@@ -1,4 +1,5 @@
 import DPYCAuthKit
+import PricingStudioCore
 import SwiftUI
 import SwiftData
 
@@ -118,7 +119,7 @@ struct ConversationListView: View {
             }
 
             if let latest = convo.latestMessage {
-                Text(latest.content)
+                Text(PaymentApproval.chatPreview(content: latest.content, tags: latest.tags) ?? latest.content)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)

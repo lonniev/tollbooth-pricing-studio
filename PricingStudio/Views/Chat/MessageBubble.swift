@@ -21,8 +21,12 @@ struct MessageBubble: View {
     var knownOperators: [String: String] = [:]
     /// Send a courier reply: the recipient's hex key and the answered request.
     var onSendCourierReply: ((String, CourierPayload) -> Void)?
+    var patronNpub: String = ""
+    var privateKeyHex: String? = nil
+    var publicKeyHex: String = ""
 
     @State private var courierPayload: CourierPayload?
+    @State private var paymentRequest: PaymentApproval.Request?
     @State private var didParse = false
     @State private var courierReplyExpanded = false
 
@@ -33,6 +37,14 @@ struct MessageBubble: View {
             VStack(alignment: dm.isFromMe ? .leading : .trailing, spacing: 4) {
                 if let _ = courierPayload, !dm.isFromMe {
                     courierContent
+                } else if let paymentRequest, !dm.isFromMe {
+                    PaymentApprovalCard(
+                        request: paymentRequest,
+                        dm: dm,
+                        patronNpub: patronNpub,
+                        privateKeyHex: privateKeyHex,
+                        publicKeyHex: publicKeyHex
+                    )
                 } else {
                     plainContent
                 }
@@ -87,6 +99,7 @@ struct MessageBubble: View {
         .onAppear {
             if !didParse {
                 courierPayload = CourierPayload.parse(tags: dm.tags, requestId: dm.messageId)
+                paymentRequest = PaymentApproval.parseRequest(content: dm.content, tags: dm.tags)
                 didParse = true
             }
         }
@@ -142,6 +155,13 @@ struct MessageBubble: View {
                 .padding(.vertical, 8)
                 .background((missedRendezvous ? Color.orange : Color.green).opacity(0.15))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+            } else if let preview = PaymentApproval.chatPreview(content: dm.content, tags: dm.tags) {
+                Text(preview)
+                    .font(.caption.bold())
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.orange.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
             } else {
                 Text(dm.content)
                     .font(.custom(fontName, size: fontSize))

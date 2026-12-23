@@ -145,6 +145,12 @@ final class CourierPayloadTests: XCTestCase {
         XCTAssertTrue(CourierPayload.isCourierTraffic(content: #"{"nonce":"x","secret":"y"}"#, tags: []))
         XCTAssertTrue(CourierPayload.isCourierTraffic(content: "  secret = @@@x@@@", tags: []))
         XCTAssertFalse(CourierPayload.isCourierTraffic(content: "see you at 5", tags: []))
+        XCTAssertTrue(
+            CourierPayload.isCourierTraffic(
+                content: #"{"kind":"payment_approval","version":1}"#,
+                tags: [["kind", "payment_approval"]]
+            )
+        )
     }
 
     // MARK: - The text twin of a request

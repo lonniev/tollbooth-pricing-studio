@@ -11,11 +11,21 @@ public enum NWCLogRedaction {
         pattern: #"secret=[0-9a-fA-F]{64}"#,
         options: []
     )
+    private static let invoicePattern = try! NSRegularExpression(
+        pattern: #"ln(bc|tb|bcrt)[0-9a-z]+"#,
+        options: [.caseInsensitive]
+    )
+    private static let preimagePattern = try! NSRegularExpression(
+        pattern: #""preimage"\s*:\s*"[0-9a-fA-F]{64}""#,
+        options: []
+    )
 
     public static func redact(_ text: String) -> String {
         var result = text
         result = replace(uriPattern, in: result, with: "nostr+walletconnect://•••redacted")
         result = replace(secretPattern, in: result, with: "secret=•••redacted")
+        result = replace(invoicePattern, in: result, with: "ln•••redacted")
+        result = replace(preimagePattern, in: result, with: #""preimage":"•••redacted""#)
         return result
     }
 

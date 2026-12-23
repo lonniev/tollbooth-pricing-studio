@@ -16,4 +16,14 @@ final class NWCLogRedactionTests: XCTestCase {
         let redacted = NWCLogRedaction.redact(text)
         XCTAssertFalse(redacted.contains(NWCFixtures.clientSecret))
     }
+
+    func testRedactsBolt11AndPreimage() {
+        let invoice = "lnbc2500n1pjqexampleinvoicevalue"
+        let preimage = String(repeating: "ab", count: 32)
+        let text = #"pay \#(invoice) {"preimage":"\#(preimage)"}"#
+        let redacted = NWCLogRedaction.redact(text)
+        XCTAssertFalse(redacted.contains(invoice))
+        XCTAssertFalse(redacted.contains(preimage))
+        XCTAssertTrue(redacted.contains("redacted"))
+    }
 }
