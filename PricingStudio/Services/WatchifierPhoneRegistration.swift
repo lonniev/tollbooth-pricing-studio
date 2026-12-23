@@ -74,7 +74,7 @@ enum WatchifierPhoneRegistrar {
         return stored.filter { KeychainService.loadNsec(forNpub: $0) != nil }
     }
 
-    private static func authorizationHeader(
+    nonisolated private static func authorizationHeader(
         for request: URLRequest,
         privateKeyHex: String,
         publicKeyHex: String
