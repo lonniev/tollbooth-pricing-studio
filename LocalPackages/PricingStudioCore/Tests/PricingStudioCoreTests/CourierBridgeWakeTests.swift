@@ -35,6 +35,24 @@ final class CourierBridgeWakeTests: XCTestCase {
         )
     }
 
+    func testRecognizesWatchifierPaymentConsentWake() {
+        // Watchifier PR #10 silent wake after a Watch consent publish.
+        // Unknown root keys are rejected, so this payload must stay bare.
+        let info: [AnyHashable: Any] = [
+            "aps": ["content-available": 1] as [String: Any],
+            CourierBridgeWake.payloadTypeKey: CourierBridgeWake.payloadTypeValue,
+            CourierBridgeWake.reasonKey: CourierBridgeWake.paymentApprovalConsentReason,
+        ]
+        XCTAssertTrue(
+            CourierBridgeWake.isContentFreeWake(info),
+            "Watchifier payment_approval_consent wake must match isContentFreeWake"
+        )
+        XCTAssertEqual(
+            CourierBridgeWake.reason(in: info),
+            CourierBridgeWake.paymentApprovalConsentReason
+        )
+    }
+
     func testRecognizesWakeNestedUnderAps() {
         let info: [AnyHashable: Any] = [
             "aps": [

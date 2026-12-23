@@ -16,15 +16,26 @@ actor NostrDMService {
         self.relay = relay
     }
 
+    /// Drain fetch: every configured relay plus `relay.primal.net`.
+    static func consentDrainService() -> NostrDMService {
+        NostrDMService(relay: NostrRelayService(relays: NostrRelayService.consentDrainRelays))
+    }
+
     // MARK: - Fetch & Decrypt Conversations
 
     /// Fetch DMs from relays, decrypt all, and group by counterparty.
     func fetchConversations(
         privateKeyHex: String,
         publicKeyHex: String,
-        since: Int? = nil
+        since: Int? = nil,
+        mergeAllRelays: Bool = false
     ) async -> [String: [DecryptedDM]] {
-        let (events, _) = await relay.fetchDMs(pubkeyHex: publicKeyHex, since: since)
+        let events: [NostrEvent]
+        if mergeAllRelays {
+            events = await relay.fetchDMsUnion(pubkeyHex: publicKeyHex, since: since)
+        } else {
+            (events, _) = await relay.fetchDMs(pubkeyHex: publicKeyHex, since: since)
+        }
         var dmsByCounterparty: [String: [DecryptedDM]] = [:]
         var decryptedCount = 0
 

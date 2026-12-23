@@ -28,8 +28,9 @@ import PackageDescription
 // per-role model selection + request building (ModelRole / OpenRouterRequestBuilder,
 // issue #161), and Patron detail reload rules so switching sidebar Patrons
 // drops the previous Patron's invoices and NWC rows (PatronDetailReload),
-// and Agentic Pay payment_approval parsing, consent, and NIP-47 pay_invoice
-// (PaymentApproval, NWCClient).
+// and Agentic Pay payment_approval parsing, consent, NIP-47 pay_invoice,
+// consent drain / watermark rules, and iPhone Watchifier registration
+// (PaymentApproval, NWCClient, PaymentConsentInbox, WatchifierPhoneRegistration).
 // Mirrors the DPYCAuthKit local-package pattern.
 let package = Package(
     name: "PricingStudioCore",

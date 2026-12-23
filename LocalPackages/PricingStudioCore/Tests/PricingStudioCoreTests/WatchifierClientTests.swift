@@ -24,6 +24,44 @@ final class WatchifierClientTests: XCTestCase {
         XCTAssertEqual(body["relays"] as? [String], ["wss://relay.example"])
     }
 
+    func testRegisterPhonePostsCamelCasePlatformContract() async throws {
+        let phoneToken = String(repeating: "ab", count: 32)
+        let transport = MockWatchifierTransport(status: 200, body: Data("{}".utf8))
+        try await makeClient(transport).registerPhone(
+            deviceToken: phoneToken,
+            platform: .ios,
+            environment: .sandbox,
+            bundleId: "com.tollbooth.dpyc.PricingStudio",
+            relays: [URL(string: "wss://relay.primal.net")!]
+        )
+        let request = try XCTUnwrap(transport.requests.first)
+        expectAuthorized(request, method: "POST", path: "/register")
+        let body = try jsonObject(request)
+        XCTAssertEqual(body["deviceToken"] as? String, phoneToken)
+        XCTAssertEqual(body["platform"] as? String, "ios")
+        XCTAssertEqual(body["environment"] as? String, "sandbox")
+        XCTAssertEqual(body["bundleId"] as? String, "com.tollbooth.dpyc.PricingStudio")
+        XCTAssertEqual(body["relays"] as? [String], ["wss://relay.primal.net"])
+        XCTAssertNil(body["device_token"])
+        XCTAssertNil(body["bundle_id"])
+    }
+
+    func testRegisterPhoneIPadUsesIpadosPlatform() async throws {
+        let phoneToken = String(repeating: "cd", count: 32)
+        let transport = MockWatchifierTransport(status: 200, body: Data("{}".utf8))
+        try await makeClient(transport).registerPhone(
+            deviceToken: phoneToken,
+            platform: .ipados,
+            environment: .production,
+            bundleId: "com.tollbooth.dpyc.PricingStudio",
+            relays: []
+        )
+        let body = try jsonObject(try XCTUnwrap(transport.requests.first))
+        XCTAssertEqual(body["platform"] as? String, "ipados")
+        XCTAssertEqual(body["environment"] as? String, "production")
+        XCTAssertEqual(body["relays"] as? [String], ["wss://relay.primal.net"])
+    }
+
     func testUnregisterDeletesTokenAndNIP98Header() async throws {
         let transport = MockWatchifierTransport(status: 204, body: Data())
         try await makeClient(transport).unregister(deviceToken: token.uppercased())

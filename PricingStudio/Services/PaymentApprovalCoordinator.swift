@@ -16,7 +16,9 @@ final class PaymentApprovalCoordinator {
     private let client: NWCClient
     private let dmService = NostrDMService()
     private var ledger: PaymentApprovalLedger
+    private var processedConsentEvents: PaymentConsentEventStore
     private let ledgerKey = "paymentApproval.ledger"
+    private let consentEventsKey = "paymentApproval.processedConsentEventIds"
 
     private init(
         store: any NWCStore = NWCKeychainStore(),
@@ -25,6 +27,7 @@ final class PaymentApprovalCoordinator {
         self.store = store
         self.client = client
         self.ledger = Self.loadLedger(key: "paymentApproval.ledger")
+        self.processedConsentEvents = Self.loadConsentEvents(key: "paymentApproval.processedConsentEventIds")
     }
 
     func wallets(patronNpub: String) -> [NWCEntry] {
@@ -32,12 +35,15 @@ final class PaymentApprovalCoordinator {
     }
 
     func preferredWallet(patronNpub: String) -> NWCEntry? {
-        let entries = wallets(patronNpub: patronNpub)
-        return entries.first(where: { $0.payInvoiceAllowed != false }) ?? entries.first
+        PaymentApprovalWallet.preferredEntry(in: wallets(patronNpub: patronNpub))
     }
 
     func ledgerStatus(requestId: String) -> PaymentApprovalLedger.Status? {
         ledger.status(of: requestId)
+    }
+
+    func processedConsentEventIds() -> Set<String> {
+        Set(processedConsentEvents.ids)
     }
 
     /// Chat Approve. Dry-run replies without paying.
@@ -120,46 +126,52 @@ final class PaymentApprovalCoordinator {
         privateKeyHex: String,
         publicKeyHex: String
     ) async {
-        guard PaymentApproval.isConsentTraffic(content: dm.content, tags: dm.tags) else { return }
-        guard let consent = PaymentApproval.verifiedConsent(
-            content: dm.content,
-            tags: dm.tags,
-            sealPubkeyHex: dm.senderPubkeyHex,
+        let publisher = PaymentApprovalCoordinatorPublisher(
+            privateKeyHex: privateKeyHex,
+            publicKeyHex: publicKeyHex,
+            dmService: dmService
+        )
+        var processor = PaymentApprovalConsentProcessor(
+            store: store,
+            client: client,
+            publisher: publisher,
+            ledger: ledger,
+            processedEvents: processedConsentEvents
+        )
+        let result = await processor.process(
+            dm: dm,
+            patronNpub: patronNpub,
             patronPubkeyHex: publicKeyHex
-        ) else {
+        )
+        ledger = processor.ledger
+        processedConsentEvents = processor.processedEvents
+        persist()
+        if result == .ignored {
             TrafficLogger.shared.log(
                 .error,
                 label: "Payment consent",
-                detail: "rejected: seal is not this patron",
+                detail: "rejected or not a consent",
                 npub: patronNpub
             )
-            return
         }
-        if ledger.isBlocked(consent.requestId) { return }
-        if consent.isExpired() {
-            await sendConsentFailure(
-                consent: consent,
-                decision: .expired,
-                error: "expired",
+    }
+
+    /// Drain pending Watch consents and wait until each payment or signed
+    /// reply finishes. Background wakes must not return before this.
+    func drainConsents(
+        dms: [DecryptedDM],
+        patronNpub: String,
+        privateKeyHex: String,
+        publicKeyHex: String
+    ) async {
+        for dm in dms where PaymentApproval.isConsentTraffic(content: dm.content, tags: dm.tags) {
+            await handleIncomingConsent(
+                dm: dm,
+                patronNpub: patronNpub,
                 privateKeyHex: privateKeyHex,
                 publicKeyHex: publicKeyHex
             )
-            ledger.settle(consent.requestId)
-            persist()
-            return
         }
-        _ = await payAndRespond(
-            requestId: consent.requestId,
-            bolt11: consent.bolt11,
-            paymentHash: consent.paymentHash,
-            expiresAt: consent.expiresAt,
-            patronNpub: patronNpub,
-            privateKeyHex: privateKeyHex,
-            publicKeyHex: publicKeyHex,
-            operatorPubkeyHex: consent.operatorPubkeyHex,
-            rumorId: dm.messageId,
-            walletId: preferredWallet(patronNpub: patronNpub)?.id
-        )
     }
 
     private func payAndRespond(
@@ -191,73 +203,81 @@ final class PaymentApprovalCoordinator {
         }
         guard ledger.begin(requestId) else { return "Already handled" }
 
-        let wallets = wallets(patronNpub: patronNpub)
-        guard !wallets.isEmpty else {
-            ledger.abandon(requestId)
+        let resolution = PaymentApprovalWallet.resolve(
+            store: store,
+            patronNpub: patronNpub,
+            walletId: walletId
+        )
+        switch resolution {
+        case .missing, .unparseable:
+            let error = PaymentApprovalWallet.error(for: resolution) ?? PaymentApprovalWallet.missingError
+            ledger.settle(requestId)
             persist()
-            return "Add an NWC wallet"
-        }
-        let chosenId = walletId ?? preferredWallet(patronNpub: patronNpub)?.id
-        guard let chosenId,
-              let record = try? store.record(patronNpub: patronNpub, entryId: chosenId),
-              let connection = try? NWCConnectionURIParser.parse(record.connectionURI) else {
-            ledger.abandon(requestId)
-            persist()
-            return "Add an NWC wallet"
-        }
-
-        do {
-            let paid = try await client.payInvoice(
-                bolt11: bolt11,
+            await sendRawResponse(
+                requestId: requestId,
+                decision: .failed,
                 paymentHash: paymentHash,
-                connection: connection
+                error: error,
+                privateKeyHex: privateKeyHex,
+                publicKeyHex: publicKeyHex,
+                operatorPubkeyHex: operatorPubkeyHex,
+                rumorId: rumorId
             )
-            guard PaymentApproval.preimageMatches(preimage: paid.preimage, paymentHash: paymentHash) else {
+            return resolution == .unparseable ? "NWC connection could not be read" : "Add an NWC wallet"
+        case .ready(_, let connection):
+            do {
+                let paid = try await client.payInvoice(
+                    bolt11: bolt11,
+                    paymentHash: paymentHash,
+                    connection: connection
+                )
+                guard PaymentApproval.preimageMatches(preimage: paid.preimage, paymentHash: paymentHash) else {
+                    ledger.settle(requestId)
+                    persist()
+                    await sendRawResponse(
+                        requestId: requestId,
+                        decision: .failed,
+                        paymentHash: paymentHash,
+                        error: "preimage mismatch",
+                        privateKeyHex: privateKeyHex,
+                        publicKeyHex: publicKeyHex,
+                        operatorPubkeyHex: operatorPubkeyHex,
+                        rumorId: rumorId
+                    )
+                    return "Payment proof did not match"
+                }
                 ledger.settle(requestId)
                 persist()
                 await sendRawResponse(
                     requestId: requestId,
-                    decision: .failed,
+                    decision: .approved,
+                    preimage: paid.preimage,
                     paymentHash: paymentHash,
-                    error: "preimage mismatch",
+                    paidAt: Int(Date().timeIntervalSince1970),
                     privateKeyHex: privateKeyHex,
                     publicKeyHex: publicKeyHex,
                     operatorPubkeyHex: operatorPubkeyHex,
                     rumorId: rumorId
                 )
-                return "Payment proof did not match"
+                return "Paid"
+            } catch {
+                ledger.abandon(requestId)
+                persist()
+                let message = NWCLogRedaction.redact(
+                    (error as? NWCFailure)?.errorDescription ?? error.localizedDescription
+                )
+                await sendRawResponse(
+                    requestId: requestId,
+                    decision: .failed,
+                    paymentHash: paymentHash,
+                    error: message,
+                    privateKeyHex: privateKeyHex,
+                    publicKeyHex: publicKeyHex,
+                    operatorPubkeyHex: operatorPubkeyHex,
+                    rumorId: rumorId
+                )
+                return message
             }
-            ledger.settle(requestId)
-            persist()
-            await sendRawResponse(
-                requestId: requestId,
-                decision: .approved,
-                preimage: paid.preimage,
-                paymentHash: paymentHash,
-                paidAt: Int(Date().timeIntervalSince1970),
-                privateKeyHex: privateKeyHex,
-                publicKeyHex: publicKeyHex,
-                operatorPubkeyHex: operatorPubkeyHex,
-                rumorId: rumorId
-            )
-            return "Paid"
-        } catch {
-            ledger.abandon(requestId)
-            persist()
-            let message = NWCLogRedaction.redact(
-                (error as? NWCFailure)?.errorDescription ?? error.localizedDescription
-            )
-            await sendRawResponse(
-                requestId: requestId,
-                decision: .failed,
-                paymentHash: paymentHash,
-                error: message,
-                privateKeyHex: privateKeyHex,
-                publicKeyHex: publicKeyHex,
-                operatorPubkeyHex: operatorPubkeyHex,
-                rumorId: rumorId
-            )
-            return message
         }
     }
 
@@ -286,25 +306,6 @@ final class PaymentApprovalCoordinator {
         )
     }
 
-    private func sendConsentFailure(
-        consent: PaymentApproval.Consent,
-        decision: PaymentApproval.Decision,
-        error: String,
-        privateKeyHex: String,
-        publicKeyHex: String
-    ) async {
-        await sendRawResponse(
-            requestId: consent.requestId,
-            decision: decision,
-            paymentHash: consent.paymentHash,
-            error: error,
-            privateKeyHex: privateKeyHex,
-            publicKeyHex: publicKeyHex,
-            operatorPubkeyHex: consent.operatorPubkeyHex,
-            rumorId: ""
-        )
-    }
-
     private func sendRawResponse(
         requestId: String,
         decision: PaymentApproval.Decision,
@@ -317,6 +318,11 @@ final class PaymentApprovalCoordinator {
         operatorPubkeyHex: String,
         rumorId: String
     ) async {
+        let publisher = PaymentApprovalCoordinatorPublisher(
+            privateKeyHex: privateKeyHex,
+            publicKeyHex: publicKeyHex,
+            dmService: dmService
+        )
         let content = PaymentApproval.encodeResponse(
             requestId: requestId,
             decision: decision,
@@ -325,27 +331,26 @@ final class PaymentApprovalCoordinator {
             paidAt: paidAt,
             error: error
         )
-        do {
-            try await dmService.sendDM(
-                privateKeyHex: privateKeyHex,
-                publicKeyHex: publicKeyHex,
-                recipientPubkeyHex: operatorPubkeyHex,
-                message: content,
-                extraTags: PaymentApproval.replyTags(requestId: requestId, rumorId: rumorId)
+        await publisher.publish(
+            PaymentApprovalPublishedResponse(
+                requestId: requestId,
+                decision: decision,
+                paymentHash: paymentHash,
+                preimage: preimage,
+                paidAt: paidAt,
+                error: error,
+                operatorPubkeyHex: operatorPubkeyHex,
+                rumorId: rumorId,
+                content: content
             )
-        } catch {
-            TrafficLogger.shared.log(
-                .error,
-                label: "Payment reply",
-                detail: NWCLogRedaction.redact(error.localizedDescription)
-            )
-        }
+        )
     }
 
     private func persist() {
         if let data = try? JSONEncoder().encode(ledger.records) {
             UserDefaults.standard.set(data, forKey: ledgerKey)
         }
+        UserDefaults.standard.set(processedConsentEvents.ids, forKey: consentEventsKey)
     }
 
     private static func loadLedger(key: String) -> PaymentApprovalLedger {
@@ -357,5 +362,40 @@ final class PaymentApprovalCoordinator {
             return PaymentApprovalLedger()
         }
         return PaymentApprovalLedger(records: records)
+    }
+
+    private static func loadConsentEvents(key: String) -> PaymentConsentEventStore {
+        let ids = UserDefaults.standard.stringArray(forKey: key) ?? []
+        return PaymentConsentEventStore(ids: ids)
+    }
+}
+
+/// Gift-wraps a payment response with the patron key and publishes it.
+private struct PaymentApprovalCoordinatorPublisher: PaymentApprovalResponding {
+    let privateKeyHex: String
+    let publicKeyHex: String
+    let dmService: NostrDMService
+
+    func publish(_ response: PaymentApprovalPublishedResponse) async {
+        do {
+            try await dmService.sendDM(
+                privateKeyHex: privateKeyHex,
+                publicKeyHex: publicKeyHex,
+                recipientPubkeyHex: response.operatorPubkeyHex,
+                message: response.content,
+                extraTags: PaymentApproval.replyTags(
+                    requestId: response.requestId,
+                    rumorId: response.rumorId
+                )
+            )
+        } catch {
+            await MainActor.run {
+                TrafficLogger.shared.log(
+                    .error,
+                    label: "Payment reply",
+                    detail: NWCLogRedaction.redact(error.localizedDescription)
+                )
+            }
+        }
     }
 }

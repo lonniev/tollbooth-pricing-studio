@@ -15,6 +15,18 @@ final class NostrRelayService: Sendable {
         return strings.compactMap { URL(string: $0) }
     }
 
+    /// Relays a consent drain must query. Watch publishes consent to
+    /// `relay.primal.net` when the cached set is empty, so that relay is
+    /// always included.
+    static var consentDrainRelays: [URL] {
+        let primal = URL(string: "wss://relay.primal.net")!
+        var urls = defaultRelays
+        if !urls.contains(primal) {
+            urls.append(primal)
+        }
+        return urls
+    }
+
     let relays: [URL]
 
     init(relays: [URL] = defaultRelays) {
@@ -27,8 +39,66 @@ final class NostrRelayService: Sendable {
     /// Fetch DM events, trying the primary relay first with fallback rotation.
     /// Returns (events, relay that succeeded) for affinity tracking.
     func fetchDMs(pubkeyHex: String, since: Int? = nil, primaryRelay: URL? = nil) async -> (events: [NostrEvent], relay: URL?) {
-        let sinceTimestamp = since ?? Int(Date().timeIntervalSince1970) - (7 * 24 * 60 * 60)
+        guard let request = Self.dmRequest(pubkeyHex: pubkeyHex, since: since) else {
+            return ([], nil)
+        }
 
+        // Build relay order: primary first, then remaining relays
+        var orderedRelays = relays
+        if let primary = primaryRelay, let idx = orderedRelays.firstIndex(of: primary) {
+            orderedRelays.remove(at: idx)
+            orderedRelays.insert(primary, at: 0)
+        }
+
+        // Try relays sequentially — return on first success
+        for relay in orderedRelays {
+            let events = await Self.fetchFromRelay(
+                relay,
+                reqString: request.reqString,
+                subId: request.subId
+            )
+            if !events.isEmpty {
+                return (events, relay)
+            }
+        }
+
+        return ([], nil)
+    }
+
+    /// Fetch DMs from every configured relay and merge by event id.
+    /// A consent wrap that landed only on `relay.primal.net` must not be
+    /// hidden because another relay answered first with unrelated traffic.
+    func fetchDMsUnion(pubkeyHex: String, since: Int? = nil) async -> [NostrEvent] {
+        guard let request = Self.dmRequest(pubkeyHex: pubkeyHex, since: since) else {
+            return []
+        }
+        var targets = relays
+        let primal = URL(string: "wss://relay.primal.net")!
+        if !targets.contains(primal) {
+            targets.append(primal)
+        }
+        return await withTaskGroup(of: [NostrEvent].self) { group in
+            for relay in targets {
+                group.addTask {
+                    await Self.fetchFromRelay(
+                        relay,
+                        reqString: request.reqString,
+                        subId: request.subId
+                    )
+                }
+            }
+            var byId: [String: NostrEvent] = [:]
+            for await events in group {
+                for event in events {
+                    byId[event.id] = event
+                }
+            }
+            return Array(byId.values)
+        }
+    }
+
+    private static func dmRequest(pubkeyHex: String, since: Int?) -> (reqString: String, subId: String)? {
+        let sinceTimestamp = since ?? Int(Date().timeIntervalSince1970) - (7 * 24 * 60 * 60)
         let filterNIP04Inbound: [String: Any] = [
             "kinds": [4],
             "#p": [pubkeyHex],
@@ -47,33 +117,15 @@ final class NostrRelayService: Sendable {
             "since": sinceTimestamp - (48 * 60 * 60),
             "limit": 100,
         ]
-
         let filters = [filterNIP04Inbound, filterNIP04Outbound, filterGiftWrap]
-
-        let subId = UUID().uuidString.prefix(16).lowercased()
-        var reqArray: [Any] = ["REQ", String(subId)]
+        let subId = String(UUID().uuidString.prefix(16).lowercased())
+        var reqArray: [Any] = ["REQ", subId]
         reqArray.append(contentsOf: filters)
         guard let reqData = try? JSONSerialization.data(withJSONObject: reqArray),
               let reqString = String(data: reqData, encoding: .utf8) else {
-            return ([], nil)
+            return nil
         }
-
-        // Build relay order: primary first, then remaining relays
-        var orderedRelays = relays
-        if let primary = primaryRelay, let idx = orderedRelays.firstIndex(of: primary) {
-            orderedRelays.remove(at: idx)
-            orderedRelays.insert(primary, at: 0)
-        }
-
-        // Try relays sequentially — return on first success
-        for relay in orderedRelays {
-            let events = await Self.fetchFromRelay(relay, reqString: reqString, subId: String(subId))
-            if !events.isEmpty {
-                return (events, relay)
-            }
-        }
-
-        return ([], nil)
+        return (reqString, subId)
     }
 
     // MARK: - Fetch Profile (kind-0)

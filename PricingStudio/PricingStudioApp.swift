@@ -68,6 +68,7 @@ struct PricingStudioApp: App {
                 // The relay sockets are rebuilt on this same return; fetch what
                 // arrived while Studio was away without waiting on them.
                 Task { await DMPollingService.shared.catchUp(modelContext: AppModelContainer.shared.mainContext) }
+                Task { await WatchifierPhoneRegistrar.registerIfReady() }
             } else if phase == .background {
                 // NIP-46 signing is foreground only.
                 NostrConnectService.shared.stopListening()
@@ -141,6 +142,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
             label: "CourierBridge",
             detail: "APNs registered (\(prefix)…, \(registration.environment.rawValue)); token retained for patron Bridge"
         )
+        Task { await WatchifierPhoneRegistrar.registerIfReady() }
     }
 
     func application(
@@ -187,7 +189,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
             }
         }
         Task {
-            try? await Task.sleep(for: .seconds(25))
+            try? await Task.sleep(for: .seconds(28))
             work.cancel()
             if latch.tryComplete() {
                 completionHandler(.newData)
