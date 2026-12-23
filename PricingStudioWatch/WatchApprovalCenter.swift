@@ -30,8 +30,11 @@ struct WatchApprovalItem: Identifiable, Equatable {
     let replyTags: [[String]]
     let eventId: String
     let requestId: String
+    /// Present when this wrap is an Agentic Pay `payment_approval`.
+    let payment: PaymentApproval.Request?
 
     var isExpired: Bool { expiresAt <= Date() }
+    var isPayment: Bool { payment != nil }
 }
 
 /// Decrypts kind-1059 wraps on the Watch, shows Grant Proxy, and publishes
@@ -438,6 +441,9 @@ final class WatchApprovalCenter: ObservableObject {
 
     @discardableResult
     func approve(_ item: WatchApprovalItem, duration: String? = nil, token: UUID) async -> Bool {
+        if item.isPayment {
+            return await approvePayment(item, token: token)
+        }
         guard !item.isExpired else {
             noteDecision("This proxy offer has expired.")
             return false
@@ -519,6 +525,10 @@ final class WatchApprovalCenter: ObservableObject {
     /// Reject completes without a reply. The operator's drain finds nothing.
     /// The id is remembered so the next refresh cannot put the row back.
     func reject(_ item: WatchApprovalItem) {
+        if item.isPayment {
+            beginPaymentDeny(item)
+            return
+        }
         guard WatchApprovalRoster.declineEnabled(
             submittingEventId: submittingEventId,
             eventId: item.eventId,
@@ -575,20 +585,39 @@ final class WatchApprovalCenter: ObservableObject {
                 content: wrap.content,
                 sig: wrap.sig
             )
-            guard let unwrapped = try? GiftWrap.unwrap(event, recipientPrivateKeyHex: privateKey(identity)),
-                  let challenge = ProofApprovalService.classify(
+            guard let unwrapped = try? GiftWrap.unwrap(event, recipientPrivateKeyHex: privateKey(identity)) else { continue }
+            switch PaymentApproval.classifyWatch(
+                content: unwrapped.rumor.content,
+                tags: unwrapped.rumor.tags,
+                requestId: unwrapped.rumor.id
+            ) {
+            case .payment(let request):
+                guard seenNonces.insert(request.requestId).inserted else { continue }
+                let item = makePaymentItem(
+                    wrap: wrap,
+                    request: request,
+                    sealPubkey: unwrapped.sealPubkey,
+                    identity: identity
+                )
+                rememberRelay(item.pinnedRelay)
+                found.append(item)
+            case .grantProxy:
+                guard let challenge = ProofApprovalService.classify(
                     tags: unwrapped.rumor.tags,
                     requestId: unwrapped.rumor.id
-                  ) else { continue }
-            guard seenNonces.insert(challenge.nonce).inserted else { continue }
-            let item = makeItem(
-                wrap: wrap,
-                challenge: challenge,
-                sealPubkey: unwrapped.sealPubkey,
-                identity: identity
-            )
-            rememberRelay(item.pinnedRelay)
-            found.append(item)
+                ) else { continue }
+                guard seenNonces.insert(challenge.nonce).inserted else { continue }
+                let item = makeItem(
+                    wrap: wrap,
+                    challenge: challenge,
+                    sealPubkey: unwrapped.sealPubkey,
+                    identity: identity
+                )
+                rememberRelay(item.pinnedRelay)
+                found.append(item)
+            case .invalid:
+                continue
+            }
         }
         return found.sorted { $0.expiresAt < $1.expiresAt }
     }
@@ -640,8 +669,209 @@ final class WatchApprovalCenter: ObservableObject {
             replyContent: reply,
             replyTags: challenge.payload.replyTags,
             eventId: wrap.id,
-            requestId: challenge.payload.requestId
+            requestId: challenge.payload.requestId,
+            payment: nil
         )
+    }
+
+    private func makePaymentItem(
+        wrap: WatchifierWrappedEvent,
+        request: PaymentApproval.Request,
+        sealPubkey: String,
+        identity: WatchKeyStore.Identity
+    ) -> WatchApprovalItem {
+        let origin = request.originMcp.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = request.description.isEmpty ? request.agentNote : request.description
+        return WatchApprovalItem(
+            id: request.requestId,
+            operatorName: origin.isEmpty ? "Agentic Pay" : origin,
+            reason: note,
+            duration: "",
+            durationOptions: [],
+            durationTitle: "",
+            nonce: request.requestId,
+            expiresAt: Date(timeIntervalSince1970: TimeInterval(request.expiresAt)),
+            trustHeadline: "",
+            signerNpub: identity.npub,
+            ownerNpub: identity.npub,
+            replyToHex: sealPubkey,
+            pinnedRelay: publishRelay(),
+            replyContent: "",
+            replyTags: PaymentApproval.replyTags(requestId: request.requestId, rumorId: wrap.id),
+            eventId: wrap.id,
+            requestId: request.requestId,
+            payment: request
+        )
+    }
+
+    private func publishRelay() -> URL {
+        if let cached = cachedRelays().first { return cached }
+        return URL(string: "wss://relay.primal.net")!
+    }
+
+    private func approvePayment(_ item: WatchApprovalItem, token: UUID) async -> Bool {
+        guard let request = item.payment else { return false }
+        guard !item.isExpired else {
+            await publishPaymentReply(item, decision: .expired, error: "expired")
+            noteDecision(WatchAllowAccessFace.paymentExpired)
+            return false
+        }
+        guard WatchApprovalRoster.approveEnabled(
+            isExpired: item.isExpired,
+            submittingEventId: submittingEventId,
+            eventId: item.eventId,
+            resolved: resolved,
+            now: Date()
+        ) else { return false }
+        guard let identity = WatchKeyStore.identity(npub: item.ownerNpub) else {
+            showPairing()
+            return false
+        }
+        clearOutcome()
+        let epoch = decisionEpoch
+        submittingEventId = item.eventId
+        defer {
+            if approveToken == token, submittingEventId == item.eventId {
+                submittingEventId = nil
+            }
+        }
+        do {
+            if request.dryRun {
+                try await publishPaymentReplyThrowing(item, identity: identity, decision: .approved)
+                guard epoch == decisionEpoch, !Task.isCancelled else { return false }
+                finishPayment(item, note: WatchAllowAccessFace.paymentApproved)
+            } else {
+                let consent = PaymentApproval.consent(from: request, operatorPubkeyHex: item.replyToHex)
+                try await publishConsentThrowing(consent, item: item, identity: identity)
+                guard epoch == decisionEpoch, !Task.isCancelled else { return false }
+                finishPayment(item, note: WatchAllowAccessFace.payingOnPhone)
+            }
+            return true
+        } catch {
+            guard epoch == decisionEpoch else { return false }
+            record(error)
+            return false
+        }
+    }
+
+    private func beginPaymentDeny(_ item: WatchApprovalItem) {
+        approveTask?.cancel()
+        let token = UUID()
+        approveToken = token
+        approveTask = Task { @MainActor in
+            _ = await self.denyPayment(item, token: token)
+        }
+    }
+
+    private func denyPayment(_ item: WatchApprovalItem, token: UUID) async -> Bool {
+        guard item.isPayment else { return false }
+        guard WatchApprovalRoster.declineEnabled(
+            submittingEventId: submittingEventId,
+            eventId: item.eventId,
+            resolved: resolved,
+            now: Date()
+        ) else { return false }
+        guard let identity = WatchKeyStore.identity(npub: item.ownerNpub) else {
+            showPairing()
+            return false
+        }
+        submittingEventId = item.eventId
+        defer {
+            if approveToken == token, submittingEventId == item.eventId {
+                submittingEventId = nil
+            }
+        }
+        let decision: PaymentApproval.Decision = item.isExpired ? .expired : .denied
+        do {
+            try await publishPaymentReplyThrowing(
+                item,
+                identity: identity,
+                decision: decision,
+                error: decision == .expired ? "expired" : nil
+            )
+            finishPayment(
+                item,
+                note: decision == .expired
+                    ? WatchAllowAccessFace.paymentExpired
+                    : WatchAllowAccessFace.declined
+            )
+            return true
+        } catch {
+            record(error)
+            return false
+        }
+    }
+
+    private func finishPayment(_ item: WatchApprovalItem, note: String) {
+        resolved.insert(item.eventId, now: Date())
+        dismiss(item)
+        resolveFocus(item.eventId)
+        rosterCadence.decidedAt = Date()
+        noteDecision(note)
+        WatchifierPreferences.setLastError(nil)
+        rememberRelay(item.pinnedRelay)
+    }
+
+    private func publishPaymentReply(
+        _ item: WatchApprovalItem,
+        decision: PaymentApproval.Decision,
+        error: String?
+    ) async {
+        guard let identity = WatchKeyStore.identity(npub: item.ownerNpub) else { return }
+        try? await publishPaymentReplyThrowing(item, identity: identity, decision: decision, error: error)
+        finishPayment(item, note: WatchAllowAccessFace.paymentExpired)
+    }
+
+    private func publishPaymentReplyThrowing(
+        _ item: WatchApprovalItem,
+        identity: WatchKeyStore.Identity,
+        decision: PaymentApproval.Decision,
+        error: String? = nil
+    ) async throws {
+        let request = item.payment
+        let content = PaymentApproval.encodeResponse(
+            requestId: item.requestId,
+            decision: decision,
+            paymentHash: request?.dryRun == true ? "" : (request?.paymentHash ?? ""),
+            error: error
+        )
+        let wrap = try WatchReplySigner.giftWrap(
+            replyContent: content,
+            replyTags: PaymentApproval.replyTags(requestId: item.requestId, rumorId: item.requestId),
+            replyToHex: item.replyToHex,
+            identity: identity
+        )
+        try await publishWrap(wrap, item: item, identity: identity)
+    }
+
+    private func publishConsentThrowing(
+        _ consent: PaymentApproval.Consent,
+        item: WatchApprovalItem,
+        identity: WatchKeyStore.Identity
+    ) async throws {
+        let wrap = try WatchReplySigner.giftWrap(
+            replyContent: PaymentApproval.encodeConsent(consent),
+            replyTags: PaymentApproval.consentTags(requestId: consent.requestId),
+            replyToHex: identity.publicKeyHex,
+            identity: identity
+        )
+        try await publishWrap(wrap, item: item, identity: identity)
+    }
+
+    private func publishWrap(
+        _ wrap: NostrEvent,
+        item: WatchApprovalItem,
+        identity: WatchKeyStore.Identity
+    ) async throws {
+        let signed = try WatchReplySigner.json(wrap)
+        let publisher = client(for: identity)
+        _ = try await traffic.runExclusive {
+            try await publisher.publish(
+                signedEventJSON: signed,
+                relayURL: item.pinnedRelay,
+                resolveEventId: item.eventId
+            )
+        }
     }
 
     private func expiry(createdAt: Int) -> Date {

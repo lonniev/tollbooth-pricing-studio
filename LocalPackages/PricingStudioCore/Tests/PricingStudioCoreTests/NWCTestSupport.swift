@@ -33,6 +33,7 @@ enum NWCFixtures {
 actor MockNWCRelay: NWCRelayTransport {
     enum Mode {
         case answering(encryption: String, alias: String?, methods: [String], refuse: Bool)
+        case paying(encryption: String, preimage: String, refuse: Bool)
         case unreachable
         case silent
         case closedSubscription
@@ -99,6 +100,14 @@ actor MockNWCRelay: NWCRelayTransport {
                 )
                 enqueue(["EVENT", subId, eventDict(event)])
                 enqueue(["EOSE", subId])
+            case .paying(let encryption, _, _):
+                let event = try signedWalletEvent(
+                    kind: NWCClient.infoKind,
+                    content: "get_info pay_invoice",
+                    tags: encryption.isEmpty ? [] : [["encryption", encryption]]
+                )
+                enqueue(["EVENT", subId, eventDict(event)])
+                enqueue(["EOSE", subId])
             case .closedSubscription:
                 enqueue(["CLOSED", subId, "blocked"])
             default:
@@ -111,26 +120,75 @@ actor MockNWCRelay: NWCRelayTransport {
     }
 
     private func handleRequestEvent(_ object: [String: Any]) throws {
-        guard case .answering(let encryption, let alias, let methods, let refuse) = mode else { return }
         guard let requestId = object["id"] as? String,
               let content = object["content"] as? String else { return }
 
+        switch mode {
+        case .paying(let encryption, let preimage, let refuse):
+            try replyPayInvoice(
+                requestId: requestId,
+                content: content,
+                encryption: encryption,
+                preimage: preimage,
+                refuse: refuse
+            )
+        case .answering(let encryption, let alias, let methods, let refuse):
+            try replyGetInfo(
+                requestId: requestId,
+                content: content,
+                encryption: encryption,
+                alias: alias,
+                methods: methods,
+                refuse: refuse
+            )
+        default:
+            return
+        }
+    }
+
+    private func decryptRequest(_ content: String, encryption: String) throws -> String {
         let scheme = encryption.contains("nip44_v2") ? "nip44_v2" : "nip04"
         let clientPubkey = try NWCFixtures.clientPubkey()
         if scheme == "nip44_v2" {
-            _ = try NIP44Service.decrypt(
-                content,
-                privateKeyHex: NWCFixtures.walletSecret,
-                publicKeyHex: clientPubkey
-            )
-        } else {
-            _ = try NIP04Service.decrypt(
+            return try NIP44Service.decrypt(
                 content,
                 privateKeyHex: NWCFixtures.walletSecret,
                 publicKeyHex: clientPubkey
             )
         }
+        return try NIP04Service.decrypt(
+            content,
+            privateKeyHex: NWCFixtures.walletSecret,
+            publicKeyHex: clientPubkey
+        )
+    }
 
+    private func sealResponse(_ plaintext: String, encryption: String) throws -> String {
+        let scheme = encryption.contains("nip44_v2") ? "nip44_v2" : "nip04"
+        let clientPubkey = try NWCFixtures.clientPubkey()
+        if scheme == "nip44_v2" {
+            return try NIP44Service.encrypt(
+                plaintext,
+                privateKeyHex: NWCFixtures.walletSecret,
+                publicKeyHex: clientPubkey
+            )
+        }
+        return try NIP04Service.encrypt(
+            plaintext,
+            privateKeyHex: NWCFixtures.walletSecret,
+            publicKeyHex: clientPubkey
+        )
+    }
+
+    private func replyGetInfo(
+        requestId: String,
+        content: String,
+        encryption: String,
+        alias: String?,
+        methods: [String],
+        refuse: Bool
+    ) throws {
+        _ = try decryptRequest(content, encryption: encryption)
         var result: [String: Any] = ["methods": methods]
         if let alias { result["alias"] = alias }
         let body: [String: Any]
@@ -139,21 +197,30 @@ actor MockNWCRelay: NWCRelayTransport {
         } else {
             body = ["result_type": "get_info", "result": result]
         }
-        let plaintext = String(data: try JSONSerialization.data(withJSONObject: body), encoding: .utf8)!
-        let sealed: String
-        if scheme == "nip44_v2" {
-            sealed = try NIP44Service.encrypt(
-                plaintext,
-                privateKeyHex: NWCFixtures.walletSecret,
-                publicKeyHex: clientPubkey
-            )
+        try enqueueWalletResponse(requestId: requestId, body: body, encryption: encryption)
+    }
+
+    private func replyPayInvoice(
+        requestId: String,
+        content: String,
+        encryption: String,
+        preimage: String,
+        refuse: Bool
+    ) throws {
+        _ = try decryptRequest(content, encryption: encryption)
+        let body: [String: Any]
+        if refuse {
+            body = ["result_type": "pay_invoice", "error": ["code": "PAYMENT_FAILED", "message": "no"]]
         } else {
-            sealed = try NIP04Service.encrypt(
-                plaintext,
-                privateKeyHex: NWCFixtures.walletSecret,
-                publicKeyHex: clientPubkey
-            )
+            body = ["result_type": "pay_invoice", "result": ["preimage": preimage]]
         }
+        try enqueueWalletResponse(requestId: requestId, body: body, encryption: encryption)
+    }
+
+    private func enqueueWalletResponse(requestId: String, body: [String: Any], encryption: String) throws {
+        let plaintext = String(data: try JSONSerialization.data(withJSONObject: body), encoding: .utf8)!
+        let sealed = try sealResponse(plaintext, encryption: encryption)
+        let clientPubkey = try NWCFixtures.clientPubkey()
         let response = try signedWalletEvent(
             kind: NWCClient.responseKind,
             content: sealed,

@@ -50,6 +50,15 @@ public enum WatchAllowAccessFace {
 
     public static let declined = "Declined."
 
+    public static let paymentScreenTitle = "Approve Payment?"
+    public static let paymentApprove = "Approve"
+    public static let paymentDeny = "Deny"
+    public static let paymentDryRun = "Dry run"
+    public static let paymentExpired = "Expired"
+    public static let payingOnPhone = "Approved. Paying on iPhone/iPad."
+    public static let paymentApproved = "Approved."
+    public static let paymentFailed = "Payment failed."
+
     /// Primary button on the decision screen. `durationLabel` is already
     /// plain language (`2 hours`), not a `cache_duration` code.
     public static func grantButtonTitle(for durationLabel: String) -> String {
@@ -72,9 +81,17 @@ public enum WatchAllowAccessFace {
     private static let generic = "Something went wrong. Your Watch will try again."
 
     public static func isDecision(_ text: String) -> Bool {
-        if text == declined { return true }
+        if text == declined || text == payingOnPhone || text == paymentApproved
+            || text == paymentFailed || text == paymentExpired {
+            return true
+        }
         guard text.hasPrefix("Granted for "), text.hasSuffix(".") else { return false }
         return !text.dropFirst("Granted for ".count).dropLast().isEmpty
+    }
+
+    public static func paymentAmountLabel(sats: Int, dryRun: Bool) -> String {
+        if dryRun { return paymentDryRun }
+        return "\(sats) sats"
     }
 
     /// "Watching 1 identity · Connected", or the plural, when at least one

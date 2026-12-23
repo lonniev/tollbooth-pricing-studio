@@ -64,6 +64,8 @@ public enum NWCFailure: Error, Equatable, LocalizedError, Sendable {
     case walletRefused
     case timeout
     case emptyName
+    case missingInvoice
+    case preimageMismatch
 
     public var errorDescription: String? {
         switch self {
@@ -72,6 +74,18 @@ public enum NWCFailure: Error, Equatable, LocalizedError, Sendable {
         case .walletRefused: return "Wallet refused"
         case .timeout: return "Timeout"
         case .emptyName: return "Name required"
+        case .missingInvoice: return "Invoice required"
+        case .preimageMismatch: return "Payment proof did not match"
         }
+    }
+}
+
+/// Successful NIP-47 `pay_invoice` result. The preimage is a payment proof
+/// and must not be logged.
+public struct NWCPayInvoiceResult: Equatable, Sendable {
+    public var preimage: String
+
+    public init(preimage: String) {
+        self.preimage = preimage
     }
 }

@@ -102,11 +102,17 @@ struct MessageThreadView: View {
                                             pinnedRelay: answered.rendezvousRelay
                                         )
                                     }
-                                }
+                                },
+                                patronNpub: chatVM.currentIdentity?.npub ?? "",
+                                privateKeyHex: chatVM.currentIdentity?.privateKeyHex,
+                                publicKeyHex: chatVM.currentIdentity?.publicKeyHex ?? ""
                             )
                             .id(dm.id)
                             .modifier(MessageGestureModifier(
-                                isCourierInput: !dm.isFromMe && CourierPayload.parse(tags: dm.tags, requestId: dm.messageId) != nil,
+                                isCourierInput: !dm.isFromMe && (
+                                    CourierPayload.parse(tags: dm.tags, requestId: dm.messageId) != nil
+                                    || PaymentApproval.parseRequest(content: dm.content, tags: dm.tags) != nil
+                                ),
                                 onDelete: { Task { await chatVM.requestDeletion(eventIds: [dm.rawEventId]) } },
                                 onToggleSelect: { toggleSelection(dm.id) }
                             ))
