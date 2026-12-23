@@ -1,12 +1,12 @@
 import Foundation
 
-/// How a Watchifier failure should affect Grant Proxy.
+/// How a Watchifier failure should affect the Watch face.
 ///
 /// A cancelled `URLSession` task is not an outage. The Watch starts a poll
 /// from the foreground task, from becoming active, and from a push. When
 /// those overlap, SwiftUI cancels the in-flight task. Watchifier still logs
 /// HTTP 200. The wrist used to wrap `URLError.cancelled` as a transport
-/// error and leave "Couldn't reach Grant Proxy" on the face.
+/// error and leave "Couldn't reach Tollbooth DPYC" on the face.
 public enum WatchWireFault: Equatable, Sendable {
     case cancelled
     case transient(String)
@@ -56,7 +56,7 @@ public enum WatchWireFault: Equatable, Sendable {
         return false
     }
 
-    /// Same words the face uses for "Couldn't reach Grant Proxy", plus a
+    /// Same words the face uses for "Couldn't reach Tollbooth DPYC", plus a
     /// non-HTTP response. Kept here so a string that lost its `URLError`
     /// code is still a retryable blip and not a bad key.
     public static func looksTransient(_ message: String) -> Bool {

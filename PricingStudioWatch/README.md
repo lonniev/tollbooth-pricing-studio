@@ -16,7 +16,7 @@ WebSocket, so ciphertext moves over HTTPS through
 3. Decrypt the kind-1059 wrap on the Watch, classify `payment_approval` alongside `ProofApprovalService`, and check #243 provenance for Grant Proxy.
 4. Sign the NIP-59 reply on the Watch and `POST /publish`. A payment Approve on a live invoice publishes a patron-signed consent self-DM; iPhone or iPad pays. Dry-run Approve and Deny reply to Agentic Pay from the Watch. NWC secrets stay off the Watch.
 
-The Watch handles Grant Proxy and payment consent. A `payment_approval` wrap opens "Approve Payment?" with the amount, origin, and Approve / Deny. One pending request opens on the decision itself: operator, reason, and the duration, chosen on that screen (`15 min`, `2 hours`, `1 day`, and the form's other `cache_duration` values, starting from the form's default). Nonce, provenance, and the npub sit under Details. Two or more requests show a queue first. A later push opens the request it named and leaves every earlier still-pending request in that queue. Grant or Decline of one request shows the next one that is still waiting. All Clear is only when none remain. Grant and Decline run on the decision screen. There is no notification action and no second local banner: Watchifier's "Grant Proxy?" alert is the tap that opens this screen. Grant Proxy Decline sends no reply. Payment Deny sends a signed `payment_approval_response`.
+The Watch handles Grant Proxy and payment consent. Checking, pairing, opening a request, the queue, and All Clear are titled "Tollbooth DPYC...". A loaded npub-proof request is titled "Grant Proxy?". A `payment_approval` wrap opens "Approve Payment?" with the amount, origin, and Approve / Deny. One pending request opens on the decision itself: operator, reason, and the duration, chosen on that screen (`15 min`, `2 hours`, `1 day`, and the form's other `cache_duration` values, starting from the form's default). Nonce, provenance, and the npub sit under Details. Two or more requests show a queue first. A later push opens the request it named and leaves every earlier still-pending request in that queue. Grant or Decline of one request shows the next one that is still waiting. All Clear is only when none remain. Grant and Decline run on the decision screen. There is no notification action and no second local banner: Watchifier's "Grant Proxy?" alert is the tap that opens this screen. Grant Proxy Decline sends no reply. Payment Deny sends a signed `payment_approval_response`.
 
 The iPhone writes the Patron nsec into the shared Keychain group
 `$(AppIdentifierPrefix)com.tollbooth.dpyc.PricingStudio.shared`
@@ -39,7 +39,7 @@ into `GitCommit.txt` from `GIT_COMMIT` or `GITHUB_SHA`. TestFlight sets
 `GIT_COMMIT` to `github.sha`. All Clear shows the version, the build,
 and that commit on one line.
 
-Restart, on the trailing side of the Grant Proxy title, clears the queue,
+Restart, on the trailing side of the title, clears the queue,
 the face, and remembered decisions, cancels in-flight Watchifier calls, and
 asks again through `WatchTrafficGuard`. It does not call `exit`, and it does
 not send inside the guard's floor. A publish that has already left the wrist

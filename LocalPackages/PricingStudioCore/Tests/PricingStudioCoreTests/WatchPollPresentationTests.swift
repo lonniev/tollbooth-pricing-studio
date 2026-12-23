@@ -3,7 +3,7 @@ import XCTest
 
 /// The sentence the wrist showed during the jade-flame session, and must
 /// not show for a cancellation or for one key's blip.
-private let unreachable = "Couldn't reach Grant Proxy. Your Watch will try again."
+private let unreachable = "Couldn't reach Tollbooth DPYC. Your Watch will try again."
 private let offline = "The Internet connection appears to be offline."
 
 final class WatchPollPresentationTests: XCTestCase {

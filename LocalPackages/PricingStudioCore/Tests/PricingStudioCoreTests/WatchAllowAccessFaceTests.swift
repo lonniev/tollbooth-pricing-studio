@@ -33,7 +33,7 @@ final class WatchAllowAccessFaceTests: XCTestCase {
         let mapped = WatchAllowAccessFace.message(forTechnical: offline.errorDescription ?? "")
         XCTAssertFalse(mapped.contains("offline"))
         XCTAssertFalse(mapped.contains("Internet"))
-        XCTAssertEqual(mapped, "Couldn't reach Grant Proxy. Your Watch will try again.")
+        XCTAssertEqual(mapped, "Couldn't reach Tollbooth DPYC. Your Watch will try again.")
         XCTAssertFalse(mapped.contains("Allow Access"))
     }
 
@@ -74,8 +74,15 @@ final class WatchAllowAccessFaceTests: XCTestCase {
             "Open Pricing Studio on iPhone to sync your keys."
         )
         XCTAssertNil(WatchAllowAccessFace.readinessFooter(identityCount: 0, keysNeedAttention: false))
-        XCTAssertEqual(WatchAllowAccessFace.screenTitle, "Grant Proxy?")
+        XCTAssertEqual(WatchAllowAccessFace.screenTitle, "Tollbooth DPYC...")
+        XCTAssertEqual(WatchAllowAccessFace.grantScreenTitle, "Grant Proxy?")
+        XCTAssertEqual(WatchAllowAccessFace.paymentScreenTitle, "Approve Payment?")
+        XCTAssertEqual(WatchAllowAccessFace.decisionScreenTitle(isPayment: false), "Grant Proxy?")
+        XCTAssertEqual(WatchAllowAccessFace.decisionScreenTitle(isPayment: true), "Approve Payment?")
+        XCTAssertNotEqual(WatchAllowAccessFace.screenTitle, WatchAllowAccessFace.grantScreenTitle)
+        XCTAssertNotEqual(WatchAllowAccessFace.screenTitle, WatchAllowAccessFace.paymentScreenTitle)
         XCTAssertFalse(WatchAllowAccessFace.screenTitle.contains("Allow Access"))
+        XCTAssertFalse(WatchAllowAccessFace.screenTitle.contains("Grant Proxy"))
         XCTAssertEqual(WatchAllowAccessFace.allClearTitle, "All Clear")
         XCTAssertNotEqual(WatchAllowAccessFace.checkingForRequests, WatchAllowAccessFace.allClearTitle)
         XCTAssertNotEqual(WatchAllowAccessFace.openingRequest, WatchAllowAccessFace.allClearTitle)
@@ -120,13 +127,15 @@ final class WatchAllowAccessFaceTests: XCTestCase {
         XCTAssertFalse(WatchAllowAccessFace.isDecision("Watchifier HTTP 401: bad signature"))
     }
 
-    func testFailureSentencesUseGrantProxy() {
+    func testFailureSentencesUseTollboothDPYC() {
         let unread = WatchAllowAccessFace.message(forTechnical: "The payload could not be read")
-        XCTAssertEqual(unread, "The reply from Grant Proxy couldn't be read.")
+        XCTAssertEqual(unread, "The reply from Tollbooth DPYC couldn't be read.")
         XCTAssertFalse(unread.contains("Allow Access"))
+        XCTAssertFalse(unread.contains("Grant Proxy"))
 
         let down = WatchAllowAccessFace.message(forTechnical: "Watchifier HTTP 500")
-        XCTAssertEqual(down, "Grant Proxy is unavailable right now. Your Watch will try again.")
+        XCTAssertEqual(down, "Tollbooth DPYC is unavailable right now. Your Watch will try again.")
         XCTAssertFalse(down.contains("Allow Access"))
+        XCTAssertFalse(down.contains("Grant Proxy"))
     }
 }
