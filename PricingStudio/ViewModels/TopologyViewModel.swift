@@ -77,6 +77,12 @@ final class TopologyViewModel {
     private(set) var vendorSpendUnavailable = false
     private var pollGeneration = 0
     private var lastOperators: [Operator] = []
+    private let vitalsSurvey = TopologyVitalsSurvey()
+    private let vitalsFetcher: any TopologyVitalsFetching
+
+    init(vitalsFetcher: any TopologyVitalsFetching = MCPTopologyVitalsFetcher()) {
+        self.vitalsFetcher = vitalsFetcher
+    }
 
     func buildTopology(
         authorities: [Authority],
@@ -111,6 +117,7 @@ final class TopologyViewModel {
 
     func stopPolling() {
         pollGeneration += 1
+        vitalsSurvey.invalidate()
     }
 
     func refreshVitals(
@@ -119,43 +126,33 @@ final class TopologyViewModel {
         forceVendorRefresh: Bool = false
     ) async {
         lastOperators = operators
-        var next = vitalsByNpub
-        let mcp = MCPService()
+        let generation = pollGeneration
+        let probes = Self.vitalsProbes(operators: operators, authorities: authorities)
+        let previewing = ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+        let vendorTarget = previewing ? nil : Self.vendorSpendTarget(authorities: authorities)
 
-        for op in operators {
-            guard let urlStr = op.mcpEndpointURL, let url = URL(string: urlStr) else {
-                next[op.npub] = .unsensed(nodeId: op.npub, reachable: false)
-                continue
-            }
-            do {
-                next[op.npub] = try await mcp.callServiceStatusVitals(endpointURL: url, nodeId: op.npub)
-            } catch {
-                next[op.npub] = .unreachable(nodeId: op.npub)
-            }
+        await vitalsSurvey.refresh(
+            probes: probes,
+            vendorSpendTarget: vendorTarget,
+            forceVendorRefresh: forceVendorRefresh,
+            fetcher: vitalsFetcher
+        ) { [weak self] in
+            guard let self, generation == self.pollGeneration, !Task.isCancelled else { return }
+            self.publishSurvey()
         }
 
-        for auth in authorities where !auth.isPrime {
-            guard let urlStr = auth.mcpEndpointURL, let url = URL(string: urlStr) else { continue }
-            do {
-                next[auth.npub] = try await mcp.callServiceStatusVitals(endpointURL: url, nodeId: auth.npub)
-            } catch {
-                next[auth.npub] = .unreachable(nodeId: auth.npub)
-            }
-        }
+        guard generation == pollGeneration, !Task.isCancelled else { return }
 
         // Previews (and fixture canvases) overlay example telemetry when no
         // operator is self-sensing yet, so Phase 1C UX is visible before 1B.
-        if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1",
-           next.values.allSatisfy({ !$0.selfSensing }) {
-            next.merge(SampleFleetVitals.sampleVitalsByNpub(operators: operators)) { _, fixture in fixture }
+        if previewing {
+            if vitalsSurvey.vitalsByNpub.values.allSatisfy({ !$0.selfSensing }) {
+                vitalsSurvey.mergeVitals(SampleFleetVitals.sampleVitalsByNpub(operators: operators))
+            }
+            vitalsSurvey.applyVendorSpend(SampleFleetVitals.sampleVendorSpend)
         }
 
-        vitalsByNpub = next
-        fleetSnapshot = FleetTelemetry.aggregate(Array(next.values))
-        await refreshVendorSpend(
-            authorities: authorities,
-            forceRefresh: forceVendorRefresh
-        )
+        publishSurvey()
     }
 
     /// Owner-gated Layer 2 read. A missing tool stays calm: Layer 1 telemetry
@@ -164,31 +161,22 @@ final class TopologyViewModel {
         if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
             vendorSpend = SampleFleetVitals.sampleVendorSpend
             vendorSpendUnavailable = false
+            vitalsSurvey.applyVendorSpend(SampleFleetVitals.sampleVendorSpend)
             return
         }
 
-        guard let authority = authorities.first(where: { !$0.isPrime && $0.mcpEndpointURL != nil }),
-              let urlStr = authority.mcpEndpointURL,
-              let url = URL(string: urlStr) else {
+        guard let target = Self.vendorSpendTarget(authorities: authorities) else {
             return
         }
 
-        do {
-            vendorSpend = try await MCPService().callNetworkVendorSpend(
-                authorityURL: url,
-                authorityNpub: authority.npub,
-                forceRefresh: forceRefresh
-            )
-            vendorSpendUnavailable = false
-        } catch let error as MCPError {
-            if case .capabilityUnavailable = error {
-                vendorSpendUnavailable = true
-            }
-            // Keep the last good snapshot. A transient Authority miss is not
-            // a fleet-wide alarm.
-        } catch {
-            // Keep the last good snapshot. A transient Authority miss is not
-            // a fleet-wide alarm.
+        let generation = pollGeneration
+        await vitalsSurvey.refreshVendorSpend(
+            target: target,
+            forceRefresh: forceRefresh,
+            fetcher: vitalsFetcher
+        ) { [weak self] in
+            guard let self, generation == self.pollGeneration, !Task.isCancelled else { return }
+            self.publishSurvey()
         }
     }
 
@@ -199,16 +187,47 @@ final class TopologyViewModel {
     private func seedPreviewVitalsIfNeeded(operators: [Operator]) {
         guard vitalsByNpub.isEmpty else { return }
         if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
-            vitalsByNpub = SampleFleetVitals.sampleVitalsByNpub(operators: operators)
-            fleetSnapshot = FleetTelemetry.aggregate(Array(vitalsByNpub.values))
-            vendorSpend = SampleFleetVitals.sampleVendorSpend
+            vitalsSurvey.replaceVitals(SampleFleetVitals.sampleVitalsByNpub(operators: operators))
+            vitalsSurvey.applyVendorSpend(SampleFleetVitals.sampleVendorSpend)
+            publishSurvey()
         }
     }
 
     func applyFixtureVitals(_ fixtures: [String: NodeVitals]) {
-        vitalsByNpub = fixtures
-        fleetSnapshot = FleetTelemetry.aggregate(Array(fixtures.values))
-        vendorSpend = SampleFleetVitals.sampleVendorSpend
+        vitalsSurvey.replaceVitals(fixtures)
+        vitalsSurvey.applyVendorSpend(SampleFleetVitals.sampleVendorSpend)
+        publishSurvey()
+    }
+
+    private func publishSurvey() {
+        vitalsByNpub = vitalsSurvey.vitalsByNpub
+        fleetSnapshot = vitalsSurvey.fleetSnapshot
+        vendorSpend = vitalsSurvey.vendorSpend
+        vendorSpendUnavailable = vitalsSurvey.vendorSpendUnavailable
+    }
+
+    private static func vitalsProbes(
+        operators: [Operator],
+        authorities: [Authority]
+    ) -> [TopologyVitalsProbe] {
+        var probes: [TopologyVitalsProbe] = operators.map { op in
+            let url = op.mcpEndpointURL.flatMap(URL.init(string:))
+            return TopologyVitalsProbe(nodeId: op.npub, endpointURL: url, role: .operator)
+        }
+        for auth in authorities where !auth.isPrime {
+            guard let urlStr = auth.mcpEndpointURL, let url = URL(string: urlStr) else { continue }
+            probes.append(TopologyVitalsProbe(nodeId: auth.npub, endpointURL: url, role: .authority))
+        }
+        return probes
+    }
+
+    private static func vendorSpendTarget(authorities: [Authority]) -> TopologyVendorSpendTarget? {
+        guard let authority = authorities.first(where: { !$0.isPrime && $0.mcpEndpointURL != nil }),
+              let urlStr = authority.mcpEndpointURL,
+              let url = URL(string: urlStr) else {
+            return nil
+        }
+        return TopologyVendorSpendTarget(authorityNpub: authority.npub, authorityURL: url)
     }
 
     var vendorNodes: [TopologyNode] {
@@ -515,5 +534,34 @@ final class TopologyViewModel {
             ))
         }
         return roots
+    }
+}
+
+/// Production fetcher: one `MCPService` actor per call so concurrent
+/// `service_status` and vendor-spend reads do not share mutable request state.
+/// `MCPService` itself is an actor with no stored session; each method opens
+/// its own MCP client and transport.
+struct MCPTopologyVitalsFetcher: TopologyVitalsFetching {
+    func fetchServiceStatus(endpointURL: URL, nodeId: String) async throws -> NodeVitals {
+        try await MCPService().callServiceStatusVitals(endpointURL: endpointURL, nodeId: nodeId)
+    }
+
+    func fetchVendorSpend(
+        authorityURL: URL,
+        authorityNpub: String,
+        forceRefresh: Bool
+    ) async throws -> VendorSpendSnapshot {
+        do {
+            return try await MCPService().callNetworkVendorSpend(
+                authorityURL: authorityURL,
+                authorityNpub: authorityNpub,
+                forceRefresh: forceRefresh
+            )
+        } catch let error as MCPError {
+            if case .capabilityUnavailable = error {
+                throw TopologyVendorSpendFetchError.unavailable
+            }
+            throw error
+        }
     }
 }
