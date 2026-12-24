@@ -2,6 +2,91 @@
 
 Changes not yet released live in `changelog.d/`, one file per change — see the README there for why, and `scripts/changelog.py` for what folds them in at release time.
 
+## [1.24.0] — 2026-12-24
+
+### Added
+
+- Network Topology gains fleet observability: Overview, Aliveness, Resources, and Money lenses; a telemetry bar for burn, idle floor, 30-day projection, patron revenue, margin, alerts, and self-sensing coverage; node overlays for aliveness, patron-sats coverage, unsensed wheels, and surge or bleed; an upstream vendor band that draws edges only for the selection or the top 12 Money costs; semantic zoom from heatmap to names to metrics; and iPad inspector cards for operator vitals. `service_status` decoding follows the Phase 1A telemetry contract (`telemetry_version` 1). A missing `telemetry` object or `enabled == false` stays unsensed with a dashed ring. Fixtures cover previews before wheels publish telemetry.
+
+- Network Topology reads the Authority `network_vendor_spend` snapshot and reconciles Layer 2 vendor-billed USD with Layer 1 self-sensed telemetry. The Fleet Telemetry Bar shows daily burn, idle floor, and margin from that snapshot; vendor nodes cover Horizon, Neon, Cloudflare, OpenRouter, Anthropic, Modal, and BTCPay; and the inspector lists an operator’s attributed vendor spend beside its own vitals. A missing tool on an older Authority stays quiet.
+
+- Pricing Studio on iPhone and iPad shares each patron's NWC entry ids and names with Agentic Pay. Opening the Nostr Wallet Connect section lists those names, applies a rename made on the Agentic Pay site, and deletes a Keychain entry the site removed, including its connection string. After that, and after each add, rename, connection replacement, or removal, Pricing Studio sends the current id-and-name set. Connection strings stay in iCloud Keychain and are not sent or logged. If Agentic Pay cannot be reached, the local change stays and the section says the list has not been sent; the next open retries. New connections are still added only in Pricing Studio.
+
+- Pricing Studio on iPhone and iPad can store several Nostr Wallet Connect (NWC) connections for each patron. The patron detail page lists each entry by the name the patron gave it, the wallet name when the wallet reports one, and whether the last connection test succeeded. Adding a connection walks a beginner through getting a wallet, making a connection string, or pasting or scanning one. The string is checked with NIP-47 `get_info` before it is saved as a synchronizable AfterFirstUnlock Keychain item, outside the Watch shared group, so iCloud Keychain can carry it between the owner's iPhone and iPad. A failed synchronizable save is an error; the store does not keep a local-only copy. The connection string is never shown or logged again. Replacing a connection keeps the previous entry unless the new value is stored. If the saved connections cannot be read, the page says so and offers Retry. This configures connections only.
+
+- Pricing Studio now handles Agentic Pay `payment_approval` DMs. The Nostr chat client on iPhone and iPad shows a compact Approve / Deny card, pays through the patron's NWC wallet, and returns a signed `payment_approval_response`. The Watch signs consent only: Deny and dry-run Approve reply to Agentic Pay, and a live Approve publishes a patron-signed consent self-DM so iPhone or iPad can run `pay_invoice`. NWC secrets stay off the Watch, and Watch publish still goes through Watchifier HTTPS.
+
+- The Watch restarts from the Grant Proxy title. Restart clears the face, the queue, and remembered decisions, cancels in-flight Watchifier calls, reloads keys, and asks again only when the traffic guard allows it. All Clear shows the running version, build, and commit. When TestFlight has a newer build, the face says to open TestFlight on the iPhone.
+
+- Pricing Studio Watch is an independent app. It fetches encrypted Allow Access requests and publishes the signed reply over HTTPS through tollbooth-watchifier, because watchOS cannot hold a relay WebSocket. Settings has a Watchifier URL and an Approvals on Watch switch that keeps Allow Access banners off the iPhone and iPad. The Watch app is embedded in the iOS TestFlight build and still runs on its own.
+
+### Changed
+
+- The Fleet Telemetry Bar spreads Burn/d, Idle, 30d, Patron, Margin, Alerts, and Sense across the topology canvas as equal-width tiles, with a two-row grid on narrower iPad widths and a scrollable strip on compact phones. Each tile carries a small status glyph: a coverage ring for Sense, a margin health arrow and micro-bar, an alert mark, and restrained SF Symbols for burn, idle, the 30-day projection, and patron revenue.
+
+- The Patron detail page shows one compact header: avatar, name, nsec Keychain status, created time, and npub with the NIP-05 address when present. Nostr Wallet Connect lives on its own "Nostr NWCs" tab beside Account, Invoices, and Messages.
+
+- Network Topology surveys operators and Authorities concurrently and paints each node as soon as its `service_status` read returns, so one cold Horizon container no longer holds the whole canvas static. Vendor spend loads on the same pass without waiting for slow vitals, and a cancelled or superseded poll never writes stale results.
+
+- The Watch decides Grant Proxy on one screen. One pending request opens straight onto operator, reason, and a duration (`15 min`, `2 hours`, `1 day`, and the form's other `cache_duration` values). Nonce, provenance, and the npub stay under Details. Grant and Decline confirm for a few seconds, then the face shows All Clear.
+- The Watch no longer registers an "Approve · 2 hours" notification action or posts a second local banner on top of Watchifier's Grant Proxy alert.
+
+- The iPhone stores the Patron key in the shared Keychain group and copies a key saved by an older build into that group before removing the private copy. TestFlight signs the iOS app and the Watch app with their App Store profiles and the same version and build number. The Watchifier address defaults to https://watchifier.tollbooth-dpyc.com and stays editable for a self-hosted Patron.
+
+- The Watch header says "Tollbooth DPYC..." while checking, pairing, opening a request, and on All Clear. A loaded npub-proof request is still titled "Grant Proxy?", and a loaded `payment_approval` request is still titled "Approve Payment?". Face errors that used to name Grant Proxy now name Tollbooth DPYC.
+
+### Removed
+
+- The iPhone no longer mirrors Allow Access through CloudKit peer wakes, twin-hold banners, or wake-push cleanup. Live chat, in-app unread, and in-app Allow Access stay. The Watch handles its own approvals.
+
+- The pricing screen no longer shows Bitcoin notarization. The status row and its OpenTimestamps detail are gone, and a tool is no longer priced free just because it is named `list_notarizations`.
+
+### Fixed
+
+- Secure Courier Retry collects the reply on an already-open credential channel. A second channel request is refused while the first is still answerable, so Retry now reuses the session phrase from the form DM the mailbox already received instead of asking again and getting stuck.
+
+- The Fleet Telemetry Bar hugs a compact row on iPad and desktop, wraps to two rows on narrower widths, center-aligns every metric, and uses restrained Sense, Margin, Alerts, and Idle glyphs without leftover bars or stretched dividers.
+
+- Pricing Studio reads Agentic Pay's NWC list from `rows`, including every page when the patron has more entries than one page holds. A rename or removal on the Agentic Pay site is applied even when the returned id differs only by case. Connection strings stay off the wire and out of the log.
+
+- Pricing Studio pages through every Agentic Pay `removed_ids` page, using `removed_limit` and `removed_offset`, and deletes each matching Keychain entry. A frontend removal past the first page is no longer missed. Connection strings stay off the wire and out of the log.
+
+- Switching Patrons in the sidebar now reloads Account, Invoices, Nostr NWCs, and Messages for the newly selected Patron. Invoice history and NWC rows no longer stay on the previous Patron while the header already shows the new one.
+
+- Release archives compile the fleet sample-vitals path. Example telemetry lived in Preview Content, which Xcode strips from Release, so TestFlight failed with `PreviewData` missing. Sample vitals now live in a regular app source, and PR CI builds Release as well as Debug.
+
+- Network Topology keeps Layer 1 self-sensed vendor edges after Layer 2 vendor spend loads, mapping known hosts onto the canonical vendor band and drawing a compact zoom, reset, and fit-to-screen control on the canvas.
+
+- The Watch Allow Access screen shows All Clear when nothing is waiting, and a plain sentence when a check fails. The raw Watchifier error stays in diagnostics.
+
+- The Apple Watch app ships the Pricing Studio icon. App Store Connect was rejecting the TestFlight archive because the Watch target had no AppIcon asset catalog, so its built Info.plist never received `CFBundleIconName` or `CFBundleIconFiles`.
+
+- The Watch registers and polls every Keychain identity, so an Allow Access request for a Patron key other than the first one still reaches the wrist. Approving signs the reply with that same key and sends Watchifier the pending event id to clear, so the request is not offered again. The approval screen lets you choose how long to remember the proof.
+- A pending Allow Access request buzzes the Watch once. Opening the app again, or another wake for that same request, does not post a second local notification. Approving or rejecting removes the one that was delivered.
+
+- The Apple Watch gets one Allow Access banner for a Secure Courier approval. A background drain remembers which courier copy and which approval nonce it already counted, so a NIP-04 text copy no longer arrives as a second "1 new message". The iPhone wakes its other devices with a silent push instead of a padlock alert. Approvals Only posts Allow Access and stays quiet for ordinary DMs, and muting one identity no longer hides that identity's approval banners.
+
+- A Watchifier tap fetches the recipient key first. A roster pass that was already walking, including one the watch had suspended, is stopped instead of resumed, and it does not keep walking after that request is on screen. Roster polling waits while the approval is up, and for the foreground interval after Grant or Decline.
+- An interrupted roster pass continues at the key it did not finish. A request cancelled by suspension is tried again instead of skipped. The open face does not start another full pass from the top while one is in flight or inside the foreground interval.
+
+- The Watch face keeps "Watching 1 identity · Connected" (or the plural) when a saved key is skipped and another identity is connected. The skip stays in diagnostics. When no key can connect, the face says to open Pricing Studio on iPhone and sync the keys.
+- The Watch approval screen is titled "Grant Proxy?" and sits just below the clock. Pairing, an expired offer, and the wrist notification use the same words.
+
+- When two or more Secure Courier approval requests arrive close together, the Watch keeps every still-pending request. Approving or declining the latest one shows the next request that is still waiting, and All Clear appears only when none remain.
+
+- The Watch skips a saved key whose secret does not match its public key. A mismatched Keychain item no longer signs Allow Access checks, which was failing every one of them with a bad signature.
+
+- Tapping a Watchifier alert opens that request. The face says it is checking until the first refresh finishes, so All Clear appears only after a completed check found nothing waiting.
+- The Watch sends one Watchifier call at a time, leaves a short gap between identities in a pass, and does not register a token it already registered for that identity in the last day.
+- A TestFlight upload that prints UPLOAD SUCCEEDED, or a redundant upload of the same build number, still publishes the Watch build catalog.
+
+- A Watch Approve now wakes Pricing Studio on iPhone and iPad through Watchifier, drains recent consent self-DMs, and waits for the NWC payment and signed reply before the background fetch ends. Missing or unreadable NWC connections publish a signed `failed` response instead of leaving Agentic Pay pending. Consent wrap IDs are remembered so a moved DM watermark cannot skip a payment or pay the same request twice. iPhone and iPad register their APNs token with Watchifier `POST /register` as `ios` or `ipados`.
+
+- The Watch no longer storms Watchifier. Foreground refresh, push wakes, and device-token registration share one in-flight `GET /pending` or `POST /register` and will not start another inside the minimum gap, so a burst of view and wake events cannot hammer the bridge.
+- A cancelled poll is not "Couldn't reach Grant Proxy." One key's transport blip no longer covers a grant another key loaded, and a blip retries with bounded backoff while the face is up.
+
+- A Watchifier tap remembers the request it just named, including across a cold launch. A roster pass that started before that push, or that was suspended mid-pass, can no longer finish late and say All Clear while the request is still pending. The face says "Opening the request…" until the request is on screen, and it says when the request is gone or could not be loaded.
+
 ## [1.23.4] — 2026-12-08
 
 ### Changed

@@ -1,9 +1,11 @@
-The Owl is your one place to ask for AI help.
+Pricing Studio Watch approves from your wrist.
 
-Tap the 🦉 in the toolbar, or open the Oracle from the network map, to reach the same chat. An empty chat shows starter questions to tap. The Oracle answers from the live Oracle service, so it can list services, resolve an npub to its MCP URL, suggest Lightning wallets and report current versions.
+Pricing Studio Watch is an independent Apple Watch app that approves Allow Access (Grant Proxy) requests and signs consent for Agentic Pay payment approvals. Tap an alert to open that request, choose how long to remember a proof, and see All Clear with the running version and build.
 
-The network map no longer shows a separate Oracle node.
+Pricing Studio on iPhone and iPad stores several Nostr Wallet Connect connections for each patron and keeps their names in step with Agentic Pay. The Nostr chat shows Agentic Pay payment requests as a compact Approve / Deny card and pays from the patron's wallet once approval is granted.
 
-Chat tables line up as a real grid and wrap long cells, and tool status lines collapse into one row of small chips.
+Network Topology adds fleet observability. Overview, Aliveness, Resources, and Money lenses, a telemetry bar, and vendor nodes show how the fleet is doing, and each node lights up as soon as its service answers. A zoom, reset, and fit-to-screen control fills the canvas to the current screen.
 
-A consultant card's ⓘ opens their bio, and the card itself opens their room. The large card above "Begin meeting" no longer shows an ⓘ or "Tap to meet" that did nothing.
+The Patron detail page has a compact header and a Nostr NWCs tab, and it follows the Patron you pick in the sidebar.
+
+The pricing screen no longer shows Bitcoin notarization.

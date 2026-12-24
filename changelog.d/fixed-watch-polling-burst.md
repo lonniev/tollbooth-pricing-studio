@@ -1,2 +1,0 @@
-- The Watch no longer storms Watchifier. Foreground refresh, push wakes, and device-token registration share one in-flight `GET /pending` or `POST /register` and will not start another inside the minimum gap, so a burst of view and wake events cannot hammer the bridge.
-- A cancelled poll is not "Couldn't reach Grant Proxy." One key's transport blip no longer covers a grant another key loaded, and a blip retries with bounded backoff while the face is up.

@@ -1,1 +1,0 @@
-- Switching Patrons in the sidebar now reloads Account, Invoices, Nostr NWCs, and Messages for the newly selected Patron. Invoice history and NWC rows no longer stay on the previous Patron while the header already shows the new one.
