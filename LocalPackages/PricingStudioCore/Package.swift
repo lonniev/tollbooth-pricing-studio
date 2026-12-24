@@ -30,7 +30,9 @@ import PackageDescription
 // drops the previous Patron's invoices and NWC rows (PatronDetailReload),
 // and Agentic Pay payment_approval parsing, consent, NIP-47 pay_invoice,
 // consent drain / watermark rules, and iPhone Watchifier registration
-// (PaymentApproval, NWCClient, PaymentConsentInbox, WatchifierPhoneRegistration).
+// (PaymentApproval, NWCClient, PaymentConsentInbox, WatchifierPhoneRegistration),
+// and in-memory fleet observability (NodeVitals decoding, lens weighting,
+// vendor-edge filtering, Fleet Telemetry Bar aggregation).
 // Mirrors the DPYCAuthKit local-package pattern.
 let package = Package(
     name: "PricingStudioCore",

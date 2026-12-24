@@ -1148,11 +1148,11 @@ actor MCPService {
 
     // MARK: - Service Status
 
-    /// Call `service_status` on an operator's MCP endpoint.
-    /// Returns the versions dictionary (package → version string) or nil if the tool isn't found.
-    func callServiceStatus(
+    /// Raw `service_status` JSON, including an optional `telemetry` snapshot.
+    /// Returns nil when the endpoint has no `service_status` tool.
+    func callServiceStatusData(
         endpointURL: URL
-    ) async throws -> [String: String]? {
+    ) async throws -> Data? {
         await traffic(.outbound, label: "Service Status", detail: "SSE → \(endpointURL.absoluteString)")
 
         let client = Client(name: "PricingStudio", version: "1.0.0")
@@ -1181,6 +1181,17 @@ actor MCPService {
         }
 
         await traffic(.inbound, label: "Service Status", detail: String(text.prefix(4000)))
+        return data
+    }
+
+    /// Call `service_status` on an operator's MCP endpoint.
+    /// Returns the versions dictionary (package → version string) or nil if the tool isn't found.
+    func callServiceStatus(
+        endpointURL: URL
+    ) async throws -> [String: String]? {
+        guard let data = try await callServiceStatusData(endpointURL: endpointURL) else {
+            return nil
+        }
 
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw MCPError.invalidResponse

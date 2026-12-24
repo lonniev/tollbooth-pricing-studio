@@ -1,12 +1,16 @@
+import PricingStudioCore
 import SwiftUI
 
 struct OperatorStatsSheet: View {
     @Environment(\.dismiss) private var dismiss
     let operator_: Operator
     let stats: OperatorStats?
+    var embeddedInInspector: Bool = false
+    var onClose: (() -> Void)? = nil
 
     @State private var fetchedStats: OperatorStats?
     @State private var fetchError: String?
+    @State private var vitals: NodeVitals?
 
     var body: some View {
         NavigationStack {
@@ -15,6 +19,19 @@ struct OperatorStatsSheet: View {
                 // Lets you read and copy the MCP URL / npub without waiting on
                 // the live-stats round-trips below.
                 connectionSection()
+
+                Section {
+                    OperatorObservabilityPanel(
+                        title: operator_.displayName,
+                        npub: operator_.npub,
+                        endpointURL: operator_.mcpEndpointURL,
+                        vitals: vitals,
+                        stats: stats ?? fetchedStats
+                    )
+                    .frame(minHeight: 380)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
 
                 if let s = stats ?? fetchedStats {
                     registrySection(s)
@@ -46,7 +63,13 @@ struct OperatorStatsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done") {
+                        if let onClose {
+                            onClose()
+                        } else {
+                            dismiss()
+                        }
+                    }
                 }
             }
             .task {
@@ -54,6 +77,8 @@ struct OperatorStatsSheet: View {
                 // already on screen. Skip if stats were supplied by the caller.
                 if stats == nil && fetchedStats == nil && fetchError == nil {
                     await loadStats()
+                } else {
+                    await loadVitals()
                 }
             }
         }
@@ -236,13 +261,14 @@ struct OperatorStatsSheet: View {
                 )
             }.sorted { $0.category < $1.category }
 
-            // Fetch build info from service_status
+            // Fetch build info and optional telemetry from service_status
             var versions: [String: String]?
             if let urlStr = operator_.mcpEndpointURL,
                let endpoint = URL(string: urlStr) {
                 versions = try? await mcpService.callServiceStatus(
                     endpointURL: endpoint
                 )
+                await loadVitals()
             }
 
             fetchedStats = OperatorStats(
@@ -259,6 +285,26 @@ struct OperatorStatsSheet: View {
             )
         } catch {
             fetchError = error.localizedDescription
+        }
+    }
+
+    private func loadVitals() async {
+        guard let urlStr = operator_.mcpEndpointURL, let endpoint = URL(string: urlStr) else {
+            vitals = .unsensed(nodeId: operator_.npub, reachable: false)
+            return
+        }
+        do {
+            if let data = try await MCPService().callServiceStatusData(endpointURL: endpoint) {
+                vitals = NodeVitalsDecoder.decode(data: data, nodeId: operator_.npub, reachable: true)
+            } else {
+                vitals = .unsensed(nodeId: operator_.npub, reachable: true)
+            }
+        } catch {
+            vitals = .unreachable(nodeId: operator_.npub)
+        }
+        if vitals?.selfSensing != true,
+           ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
+            vitals = PreviewData.sampleSensedVitals
         }
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import PricingStudioCore
 import SwiftUI
 
 // MARK: - Topology Data Structures
@@ -8,6 +9,7 @@ enum NetworkTier: String, Sendable {
     case primeAuthority
     case authority
     case `operator`
+    case vendor
 
     var color: Color {
         switch self {
@@ -15,6 +17,7 @@ enum NetworkTier: String, Sendable {
         case .primeAuthority: return .purple
         case .authority: return .blue
         case .operator: return .orange
+        case .vendor: return .mint
         }
     }
 
@@ -24,6 +27,7 @@ enum NetworkTier: String, Sendable {
         case .primeAuthority: return "building.columns.fill"
         case .authority: return "building.columns"
         case .operator: return "server.rack"
+        case .vendor: return "cloud.fill"
         }
     }
 
@@ -33,6 +37,7 @@ enum NetworkTier: String, Sendable {
         case .primeAuthority: return 24
         case .authority: return 20
         case .operator: return 16
+        case .vendor: return 14
         }
     }
 
@@ -42,6 +47,7 @@ enum NetworkTier: String, Sendable {
         case .primeAuthority: return 0
         case .authority: return 1
         case .operator: return 2
+        case .vendor: return 3
         }
     }
 }
@@ -62,6 +68,10 @@ final class TopologyViewModel {
     private(set) var roots: [TopologyNode] = []
     private(set) var isLoading = false
     private(set) var errorMessage: String?
+    /// In-memory vitals keyed by operator npub. Never written to SwiftData.
+    private(set) var vitalsByNpub: [String: NodeVitals] = [:]
+    private(set) var fleetSnapshot = FleetTelemetry.aggregate([])
+    private var pollGeneration = 0
 
     func buildTopology(
         authorities: [Authority],
@@ -79,6 +89,110 @@ final class TopologyViewModel {
         }
 
         isLoading = false
+        seedPreviewVitalsIfNeeded(operators: operators)
+    }
+
+    /// Poll `service_status` while the topology canvas is visible.
+    /// Cancel the surrounding `.task` to stop; nothing is persisted.
+    func pollVitals(operators: [Operator], authorities: [Authority]) async {
+        pollGeneration += 1
+        let generation = pollGeneration
+        while !Task.isCancelled && generation == pollGeneration {
+            await refreshVitals(operators: operators, authorities: authorities)
+            try? await Task.sleep(for: .seconds(20))
+        }
+    }
+
+    func stopPolling() {
+        pollGeneration += 1
+    }
+
+    func refreshVitals(operators: [Operator], authorities: [Authority]) async {
+        var next = vitalsByNpub
+        let mcp = MCPService()
+
+        for op in operators {
+            guard let urlStr = op.mcpEndpointURL, let url = URL(string: urlStr) else {
+                next[op.npub] = .unsensed(nodeId: op.npub, reachable: false)
+                continue
+            }
+            do {
+                if let data = try await mcp.callServiceStatusData(endpointURL: url) {
+                    next[op.npub] = NodeVitalsDecoder.decode(data: data, nodeId: op.npub, reachable: true)
+                } else {
+                    next[op.npub] = .unsensed(nodeId: op.npub, reachable: true)
+                }
+            } catch {
+                next[op.npub] = .unreachable(nodeId: op.npub)
+            }
+        }
+
+        for auth in authorities where !auth.isPrime {
+            guard let urlStr = auth.mcpEndpointURL, let url = URL(string: urlStr) else { continue }
+            do {
+                if let data = try await mcp.callServiceStatusData(endpointURL: url) {
+                    next[auth.npub] = NodeVitalsDecoder.decode(data: data, nodeId: auth.npub, reachable: true)
+                } else {
+                    next[auth.npub] = .unsensed(nodeId: auth.npub, reachable: true)
+                }
+            } catch {
+                next[auth.npub] = .unreachable(nodeId: auth.npub)
+            }
+        }
+
+        // Previews (and fixture canvases) overlay example telemetry when no
+        // operator is self-sensing yet, so Phase 1C UX is visible before 1B.
+        if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1",
+           next.values.allSatisfy({ !$0.selfSensing }) {
+            next.merge(PreviewData.sampleVitalsByNpub(operators: operators)) { _, fixture in fixture }
+        }
+
+        vitalsByNpub = next
+        fleetSnapshot = FleetTelemetry.aggregate(Array(next.values))
+    }
+
+    private func seedPreviewVitalsIfNeeded(operators: [Operator]) {
+        guard vitalsByNpub.isEmpty else { return }
+        if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
+            vitalsByNpub = PreviewData.sampleVitalsByNpub(operators: operators)
+            fleetSnapshot = FleetTelemetry.aggregate(Array(vitalsByNpub.values))
+        }
+    }
+
+    func applyFixtureVitals(_ fixtures: [String: NodeVitals]) {
+        vitalsByNpub = fixtures
+        fleetSnapshot = FleetTelemetry.aggregate(Array(fixtures.values))
+    }
+
+    var vendorNodes: [TopologyNode] {
+        var seen: [String: TopologyNode] = [:]
+        for vitals in vitalsByNpub.values {
+            for vendor in vitals.vendors {
+                let id = VendorEdgeFilter.vendorId(forHost: vendor.host)
+                if seen[id] == nil {
+                    seen[id] = TopologyNode(id: id, displayName: vendor.name, tier: .vendor, children: [])
+                }
+            }
+        }
+        return seen.values.sorted { $0.displayName < $1.displayName }
+    }
+
+    var vendorEdges: [VendorEdge] {
+        var edges: [VendorEdge] = []
+        for (npub, vitals) in vitalsByNpub {
+            for vendor in vitals.vendors {
+                edges.append(VendorEdge(
+                    operatorId: npub,
+                    vendorId: VendorEdgeFilter.vendorId(forHost: vendor.host),
+                    costSats: vendor.costSats
+                ))
+            }
+        }
+        return edges
+    }
+
+    var fleetMaxBurn: Double {
+        vitalsByNpub.values.map(\.burnSatsPerDay).max() ?? 1
     }
 
     /// Collapse any npub that appears more than once in the forest to its first
