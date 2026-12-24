@@ -196,21 +196,101 @@ struct NetworkTopologyView: View {
             emptyContent
         } else {
             GeometryReader { geometry in
-                ScrollView([.horizontal, .vertical]) {
-                    topologyCanvas(size: geometry.size)
-                        .scaleEffect(canvasScale, anchor: .topLeading)
+                let metrics = canvasMetrics(viewport: geometry.size)
+                ZStack(alignment: .bottomTrailing) {
+                    ScrollView([.horizontal, .vertical]) {
+                        topologyCanvas(metrics: metrics)
+                            .frame(
+                                width: metrics.canvasSize.width,
+                                height: metrics.canvasSize.height,
+                                alignment: .topLeading
+                            )
+                            .scaleEffect(canvasScale, anchor: .topLeading)
+                            .frame(
+                                width: metrics.canvasSize.width * canvasScale,
+                                height: metrics.canvasSize.height * canvasScale,
+                                alignment: .topLeading
+                            )
+                    }
+                    .gesture(
+                        MagnificationGesture()
+                            .onChanged { value in
+                                canvasScale = CGFloat(TopologyCanvasZoom.clamp(Double(pinchBase * value)))
+                            }
+                            .onEnded { _ in
+                                pinchBase = canvasScale
+                            }
+                    )
+
+                    zoomControls(viewport: geometry.size, content: metrics.canvasSize)
+                        .padding(12)
                 }
-                .gesture(
-                    MagnificationGesture()
-                        .onChanged { value in
-                            canvasScale = min(2.4, max(0.45, pinchBase * value))
-                        }
-                        .onEnded { _ in
-                            pinchBase = canvasScale
-                        }
-                )
             }
         }
+    }
+
+    private func zoomControls(viewport: CGSize, content: CGSize) -> some View {
+        HStack(spacing: 2) {
+            Button {
+                applyScale(TopologyCanvasZoom.zoomedOut(from: Double(canvasScale)))
+            } label: {
+                Image(systemName: "minus")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .disabled(Double(canvasScale) <= TopologyCanvasZoom.minScale + 0.001)
+            .accessibilityLabel("Zoom out")
+
+            Button {
+                applyScale(1)
+            } label: {
+                Text("\(Int((canvasScale * 100).rounded()))%")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .frame(minWidth: 44)
+            }
+            .accessibilityLabel("Reset zoom to 100 percent")
+
+            Button {
+                applyScale(TopologyCanvasZoom.zoomedIn(from: Double(canvasScale)))
+            } label: {
+                Image(systemName: "plus")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .disabled(Double(canvasScale) >= TopologyCanvasZoom.maxScale - 0.001)
+            .accessibilityLabel("Zoom in")
+
+            Divider()
+                .frame(height: 18)
+
+            Button {
+                applyScale(TopologyCanvasZoom.fitScale(
+                    viewportWidth: Double(viewport.width),
+                    viewportHeight: Double(viewport.height),
+                    contentWidth: Double(content.width),
+                    contentHeight: Double(content.height)
+                ))
+            } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .accessibilityLabel("Fit topology to screen")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(
+            Capsule().stroke(Color.secondary.opacity(0.18), lineWidth: 0.5)
+        )
+    }
+
+    private func applyScale(_ scale: Double) {
+        let clamped = CGFloat(TopologyCanvasZoom.clamp(scale))
+        canvasScale = clamped
+        pinchBase = clamped
     }
 
     private var loadingContent: some View {
@@ -258,11 +338,19 @@ struct NetworkTopologyView: View {
 
     // MARK: - Canvas Rendering
 
-    @ViewBuilder
-    private func topologyCanvas(size: CGSize) -> some View {
+    private struct CanvasMetrics {
+        var originalChildCounts: [String: Int]
+        var layout: TreeLayout.LayoutResult
+        var vendorLayout: [String: CGPoint]
+        var visibleVendorEdges: [VendorEdge]
+        var treeEdgeOpacity: Double
+        var canvasSize: CGSize
+    }
+
+    private func canvasMetrics(viewport: CGSize) -> CanvasMetrics {
         let originalChildCounts = collectChildCounts(roots: topologyVM.roots)
         let visibleRoots = topologyVM.roots.map { applyCollapse(to: $0) }
-        let layout = TreeLayout.layout(roots: visibleRoots, canvasSize: size)
+        let layout = TreeLayout.layout(roots: visibleRoots, canvasSize: viewport)
         let vendorLayout = VendorBandLayout.place(
             vendors: topologyVM.vendorNodes,
             tree: layout
@@ -274,7 +362,27 @@ struct NetworkTopologyView: View {
             selectedNodeId: selectedNpub,
             selectedIsVendor: selectedIsVendor
         )
-        let treeEdgeOpacity = TopologyLensWeighting.treeEdgeOpacity(lens: lens)
+        let canvasSize = CGSize(
+            width: max(viewport.width, max(layout.canvasSize.width, vendorBandWidth(vendorLayout))),
+            height: max(viewport.height, vendorBandHeight(layout: layout, vendors: vendorLayout))
+        )
+        return CanvasMetrics(
+            originalChildCounts: originalChildCounts,
+            layout: layout,
+            vendorLayout: vendorLayout,
+            visibleVendorEdges: visibleVendorEdges,
+            treeEdgeOpacity: TopologyLensWeighting.treeEdgeOpacity(lens: lens),
+            canvasSize: canvasSize
+        )
+    }
+
+    @ViewBuilder
+    private func topologyCanvas(metrics: CanvasMetrics) -> some View {
+        let originalChildCounts = metrics.originalChildCounts
+        let layout = metrics.layout
+        let vendorLayout = metrics.vendorLayout
+        let visibleVendorEdges = metrics.visibleVendorEdges
+        let treeEdgeOpacity = metrics.treeEdgeOpacity
 
         ZStack {
             ForEach(layout.edges, id: \.id) { edge in
@@ -293,6 +401,7 @@ struct NetworkTopologyView: View {
             }
 
             ForEach(visibleVendorEdges) { edge in
+                // vendorLayout is keyed by vendorNodes ids (`vendor:neon`, …).
                 if let from = position(of: edge.operatorId, in: layout, vendors: vendorLayout),
                    let to = vendorLayout[edge.vendorId] {
                     Group {
@@ -343,10 +452,7 @@ struct NetworkTopologyView: View {
                 }
             }
         }
-        .frame(
-            width: max(size.width, max(layout.canvasSize.width, vendorBandWidth(vendorLayout))),
-            height: max(size.height, vendorBandHeight(layout: layout, vendors: vendorLayout))
-        )
+        .frame(width: metrics.canvasSize.width, height: metrics.canvasSize.height)
     }
 
     private func shouldShowVendor(_ vendorId: String, visibleEdges: [VendorEdge]) -> Bool {

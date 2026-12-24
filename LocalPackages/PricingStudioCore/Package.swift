@@ -32,7 +32,8 @@ import PackageDescription
 // consent drain / watermark rules, and iPhone Watchifier registration
 // (PaymentApproval, NWCClient, PaymentConsentInbox, WatchifierPhoneRegistration),
 // and in-memory fleet observability (NodeVitals decoding, lens weighting,
-// vendor-edge filtering, Fleet Telemetry Bar aggregation, and Layer 2
+// vendor-edge filtering, Layer 1 + Layer 2 vendor-edge merge, topology
+// canvas zoom / fit-to-screen, Fleet Telemetry Bar aggregation, and Layer 2
 // vendor-spend snapshot decoding / operator-slug reconciliation,
 // and concurrent fleet vitals streaming so topology nodes light up as
 // each `service_status` read returns).
