@@ -1,3 +1,4 @@
+import PricingStudioCore
 import SwiftUI
 import SwiftData
 
@@ -10,19 +11,29 @@ struct NetworkTopologyView: View {
     /// Npubs of nodes whose subtree is currently collapsed in the canvas.
     /// Empty = fully expanded.
     @State private var collapsedNpubs: Set<String> = []
+    @State private var lens: TopologyLens = .overview
+    @State private var canvasScale: CGFloat = 1
+    @State private var pinchBase: CGFloat = 1
+    @State private var showCompactInspector = false
 
     private var isCompact: Bool { sizeClass == .compact }
+    private var zoomBand: SemanticZoomBand { SemanticZoomBand.band(scale: Double(canvasScale)) }
 
     var onNodeSelected: ((String, NetworkTier) -> Void)?
 
     var body: some View {
         VStack(spacing: 0) {
             header
+            FleetTelemetryBar(snapshot: topologyVM.fleetSnapshot)
             Divider()
             graphContent
         }
         .task {
             await topologyVM.buildTopology(authorities: authorities, operators: operators)
+            await topologyVM.pollVitals(operators: operators, authorities: authorities)
+        }
+        .onDisappear {
+            topologyVM.stopPolling()
         }
         .onChange(of: authorities.count) { _, _ in
             Task { await topologyVM.buildTopology(authorities: authorities, operators: operators) }
@@ -30,24 +41,100 @@ struct NetworkTopologyView: View {
         .onChange(of: operators.count) { _, _ in
             Task { await topologyVM.buildTopology(authorities: authorities, operators: operators) }
         }
+        .inspector(isPresented: inspectorPresented) {
+            inspectorContent
+                .inspectorColumnWidth(min: 320, ideal: 420, max: 720)
+        }
+        .sheet(isPresented: compactSheetPresented) {
+            inspectorContent
+                .presentationDetents([.medium, .large])
+        }
+    }
+
+    private var inspectorPresented: Binding<Bool> {
+        Binding(
+            get: { !isCompact && selectedNpub != nil },
+            set: { if !$0 { selectedNpub = nil } }
+        )
+    }
+
+    private var compactSheetPresented: Binding<Bool> {
+        Binding(
+            get: { isCompact && showCompactInspector && selectedNpub != nil },
+            set: { presented in
+                showCompactInspector = presented
+                if !presented { selectedNpub = nil }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var inspectorContent: some View {
+        if let id = selectedNpub, let node = findNode(id: id) {
+            OperatorObservabilityPanel(
+                title: node.displayName,
+                npub: node.tier == .vendor ? node.displayName : node.id,
+                endpointURL: endpoint(for: node),
+                vitals: topologyVM.vitalsByNpub[node.id],
+                onOpen: node.tier == .vendor ? nil : {
+                    onNodeSelected?(node.id, node.tier)
+                },
+                onClose: {
+                    selectedNpub = nil
+                    showCompactInspector = false
+                }
+            )
+        } else {
+            Text("Select a node")
+                .foregroundStyle(.secondary)
+        }
     }
 
     private var header: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Network Topology")
-                    .font(.title3.bold())
-                Text("DPYC Infrastructure Providers")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Network Topology")
+                        .font(.title3.bold())
+                    Text("DPYC Infrastructure Providers")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if !isCompact {
+                    legendView
+                }
             }
-            Spacer()
-            // The legend explains the spatial graph; on compact it's noise.
-            if !isCompact {
-                legendView
-            }
+            lensPicker
         }
         .padding()
+    }
+
+    private var lensPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(TopologyLens.allCases) { item in
+                    Button {
+                        lens = item
+                    } label: {
+                        Text(isCompact ? item.shortLabel : item.pickerLabel)
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule().fill(lens == item ? Color.accentColor.opacity(0.18) : Color(.secondarySystemBackground))
+                            )
+                            .overlay(
+                                Capsule().stroke(lens == item ? Color.accentColor : Color.clear, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.pickerLabel)
+                    .accessibilityAddTraits(lens == item ? .isSelected : [])
+                }
+            }
+        }
     }
 
     private var legendView: some View {
@@ -55,6 +142,7 @@ struct NetworkTopologyView: View {
             legendItem(tier: .primeAuthority, label: "Prime")
             legendItem(tier: .authority, label: "Authority")
             legendItem(tier: .operator, label: "Operator")
+            legendItem(tier: .vendor, label: "Vendor")
         }
         .font(.caption2)
     }
@@ -76,13 +164,20 @@ struct NetworkTopologyView: View {
         } else if topologyVM.roots.isEmpty {
             emptyContent
         } else {
-            // The spatial connection graph, on every width. It already lives in
-            // a pannable both-axes ScrollView, so a phone scrolls it rather than
-            // needing a separate list rendering.
             GeometryReader { geometry in
                 ScrollView([.horizontal, .vertical]) {
                     topologyCanvas(size: geometry.size)
+                        .scaleEffect(canvasScale, anchor: .topLeading)
                 }
+                .gesture(
+                    MagnificationGesture()
+                        .onChanged { value in
+                            canvasScale = min(2.4, max(0.45, pinchBase * value))
+                        }
+                        .onEnded { _ in
+                            pinchBase = canvasScale
+                        }
+                )
             }
         }
     }
@@ -137,9 +232,20 @@ struct NetworkTopologyView: View {
         let originalChildCounts = collectChildCounts(roots: topologyVM.roots)
         let visibleRoots = topologyVM.roots.map { applyCollapse(to: $0) }
         let layout = TreeLayout.layout(roots: visibleRoots, canvasSize: size)
+        let vendorLayout = VendorBandLayout.place(
+            vendors: topologyVM.vendorNodes,
+            tree: layout
+        )
+        let selectedIsVendor = selectedNpub.map { $0.hasPrefix("vendor:") } ?? false
+        let visibleVendorEdges = VendorEdgeFilter.visibleEdges(
+            edges: topologyVM.vendorEdges,
+            lens: lens,
+            selectedNodeId: selectedNpub,
+            selectedIsVendor: selectedIsVendor
+        )
+        let treeEdgeOpacity = TopologyLensWeighting.treeEdgeOpacity(lens: lens)
 
         ZStack {
-            // Edges
             ForEach(layout.edges, id: \.id) { edge in
                 Path { path in
                     let from = edge.from
@@ -152,10 +258,20 @@ struct NetworkTopologyView: View {
                         control2: CGPoint(x: to.x, y: midY)
                     )
                 }
-                .stroke(Color.secondary.opacity(0.3), lineWidth: 1.5)
+                .stroke(Color.secondary.opacity(treeEdgeOpacity), lineWidth: 1.5)
             }
 
-            // Nodes
+            ForEach(visibleVendorEdges) { edge in
+                if let from = position(of: edge.operatorId, in: layout, vendors: vendorLayout),
+                   let to = vendorLayout[edge.vendorId] {
+                    Path { path in
+                        path.move(to: from)
+                        path.addLine(to: to)
+                    }
+                    .stroke(Color.mint.opacity(0.55), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+                }
+            }
+
             ForEach(layout.nodes, id: \.node.id) { positioned in
                 let descendantCount = originalChildCounts[positioned.node.id] ?? 0
                 nodeView(
@@ -170,16 +286,55 @@ struct NetworkTopologyView: View {
                 )
                     .position(positioned.position)
                     .onTapGesture {
-                        selectedNpub = positioned.node.id
-                        onNodeSelected?(positioned.node.id, positioned.node.tier)
+                        selectNode(positioned.node)
                     }
             }
 
+            ForEach(topologyVM.vendorNodes) { vendor in
+                if let point = vendorLayout[vendor.id],
+                   shouldShowVendor(vendor.id, visibleEdges: visibleVendorEdges) {
+                    nodeView(vendor, isSelected: selectedNpub == vendor.id)
+                        .position(point)
+                        .onTapGesture {
+                            selectNode(vendor)
+                        }
+                }
+            }
         }
         .frame(
-            width: max(size.width, layout.canvasSize.width),
-            height: max(size.height, layout.canvasSize.height)
+            width: max(size.width, max(layout.canvasSize.width, vendorBandWidth(vendorLayout))),
+            height: max(size.height, vendorBandHeight(layout: layout, vendors: vendorLayout))
         )
+    }
+
+    private func shouldShowVendor(_ vendorId: String, visibleEdges: [VendorEdge]) -> Bool {
+        if lens == .money { return true }
+        if selectedNpub == vendorId { return true }
+        return visibleEdges.contains(where: { $0.vendorId == vendorId })
+    }
+
+    private func selectNode(_ node: TopologyNode) {
+        selectedNpub = node.id
+        if isCompact {
+            showCompactInspector = true
+        }
+    }
+
+    private func position(
+        of id: String,
+        in layout: TreeLayout.LayoutResult,
+        vendors: [String: CGPoint]
+    ) -> CGPoint? {
+        layout.nodes.first(where: { $0.node.id == id })?.position ?? vendors[id]
+    }
+
+    private func vendorBandWidth(_ vendors: [String: CGPoint]) -> CGFloat {
+        (vendors.values.map(\.x).max() ?? 0) + 80
+    }
+
+    private func vendorBandHeight(layout: TreeLayout.LayoutResult, vendors: [String: CGPoint]) -> CGFloat {
+        let vendorMax = vendors.values.map(\.y).max() ?? 0
+        return max(layout.canvasSize.height, vendorMax + 80)
     }
 
     // MARK: - Collapse helpers
@@ -227,27 +382,68 @@ struct NetworkTopologyView: View {
         hiddenCount: Int = 0,
         onToggleCollapse: (() -> Void)? = nil
     ) -> some View {
-        VStack(spacing: 4) {
+        let vitals = topologyVM.vitalsByNpub[node.id]
+        let appearance = TopologyLensWeighting.appearance(
+            lens: lens,
+            vitals: vitals,
+            fleetMaxBurn: topologyVM.fleetMaxBurn
+        )
+        let radius = node.tier.nodeRadius * appearance.radiusScale
+        let fill = heatmapColor(for: node, vitals: vitals, appearance: appearance)
+
+        return VStack(spacing: 4) {
             ZStack(alignment: .bottomTrailing) {
                 ZStack {
+                    if vitals?.pulse == .surge {
+                        Circle()
+                            .stroke(Color.green.opacity(0.45), lineWidth: 3)
+                            .frame(width: radius * 2 + 16, height: radius * 2 + 16)
+                            .modifier(PulseModifier(color: .green))
+                    } else if vitals?.pulse == .bleed {
+                        Circle()
+                            .stroke(Color.red.opacity(0.45), lineWidth: 3)
+                            .frame(width: radius * 2 + 16, height: radius * 2 + 16)
+                            .modifier(PulseModifier(color: .red))
+                    }
+
                     Circle()
-                        .fill(node.tier.color.opacity(isSelected ? 1.0 : 0.2))
-                        .frame(width: node.tier.nodeRadius * 2, height: node.tier.nodeRadius * 2)
+                        .fill(fill.opacity(isSelected ? 1.0 : appearance.fillOpacity))
+                        .frame(width: radius * 2, height: radius * 2)
+
+                    Circle()
+                        .strokeBorder(alivenessStroke(vitals), style: alivenessStrokeStyle(vitals))
+                        .frame(width: radius * 2, height: radius * 2)
+
+                    if vitals?.selfSensing == true {
+                        Circle()
+                            .trim(from: 0, to: vitals?.costCoveredShare ?? 0)
+                            .stroke(Color.yellow, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .frame(width: radius * 2 + 8, height: radius * 2 + 8)
+                        if vitals?.hasShortfall == true {
+                            Circle()
+                                .stroke(Color.red.opacity(0.85), lineWidth: 1.5)
+                                .frame(width: radius * 2 + 12, height: radius * 2 + 12)
+                        }
+                    } else if node.tier == .operator || node.tier == .authority {
+                        Circle()
+                            .stroke(Color.secondary.opacity(0.7), style: StrokeStyle(lineWidth: 1.4, dash: [3, 3]))
+                            .frame(width: radius * 2 + 8, height: radius * 2 + 8)
+                    }
 
                     if isSelected {
                         Circle()
                             .strokeBorder(node.tier.color, lineWidth: 3)
-                            .frame(width: node.tier.nodeRadius * 2 + 6, height: node.tier.nodeRadius * 2 + 6)
+                            .frame(width: radius * 2 + 6, height: radius * 2 + 6)
                     }
 
-                    Image(systemName: node.tier.iconName)
-                        .font(.system(size: node.tier.nodeRadius * 0.7))
-                        .foregroundStyle(isSelected ? .white : node.tier.color)
+                    if zoomBand != .heatmap {
+                        Image(systemName: node.tier.iconName)
+                            .font(.system(size: radius * 0.7))
+                            .foregroundStyle(isSelected ? .white : node.tier.color)
+                    }
                 }
 
-                // Disclosure badge — only on nodes that have descendants.
-                // Tappable independently of the node body so it never
-                // interferes with selection.
                 if hasDescendants, let onToggleCollapse {
                     disclosureBadge(
                         isCollapsed: isCollapsed,
@@ -259,12 +455,72 @@ struct NetworkTopologyView: View {
                 }
             }
 
-            Text(node.displayName)
-                .font(.caption2)
-                .foregroundStyle(isSelected ? node.tier.color : .primary)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .frame(width: 80)
+            if zoomBand != .heatmap {
+                Text(node.displayName)
+                    .font(.caption2)
+                    .foregroundStyle(isSelected ? node.tier.color : .primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .frame(width: 80)
+            }
+
+            if zoomBand == .metrics, let metric = metricCaption(for: node, vitals: vitals) {
+                Text(metric)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(width: 80)
+            }
+        }
+    }
+
+    private func heatmapColor(for node: TopologyNode, vitals: NodeVitals?, appearance: LensAppearance) -> Color {
+        guard zoomBand == .heatmap || lens != .overview else { return node.tier.color }
+        switch lens {
+        case .overview:
+            return node.tier.color
+        case .aliveness:
+            switch vitals?.aliveness ?? .unknown {
+            case .live: return .green
+            case .stale: return .yellow
+            case .down: return .red
+            case .unknown: return .gray
+            }
+        case .resources:
+            return Color(hue: 0.58 - appearance.heatmap * 0.58, saturation: 0.75, brightness: 0.9)
+        case .money:
+            return (vitals?.netMarginSatsPerDay ?? 0) >= 0 ? .green : .red
+        }
+    }
+
+    private func alivenessStroke(_ vitals: NodeVitals?) -> Color {
+        switch vitals?.aliveness ?? .unknown {
+        case .live: return .green
+        case .stale: return .yellow
+        case .down: return .red
+        case .unknown: return .secondary
+        }
+    }
+
+    private func alivenessStrokeStyle(_ vitals: NodeVitals?) -> StrokeStyle {
+        if vitals?.selfSensing == true {
+            return StrokeStyle(lineWidth: 2)
+        }
+        return StrokeStyle(lineWidth: 1.5, dash: [3, 2])
+    }
+
+    private func metricCaption(for node: TopologyNode, vitals: NodeVitals?) -> String? {
+        guard node.tier != .vendor else { return nil }
+        guard let vitals else { return "—" }
+        if !vitals.selfSensing { return "unsensed" }
+        switch lens {
+        case .overview, .aliveness:
+            return vitals.aliveness.rawValue
+        case .resources:
+            if let cpu = vitals.processCPUPct { return String(format: "%.0f%% cpu", cpu) }
+            return "\(vitals.neonQueries) q"
+        case .money:
+            return FleetTelemetry.formatSats(vitals.netMarginSatsPerDay)
         }
     }
 
@@ -295,6 +551,53 @@ struct NetworkTopologyView: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
         .accessibilityLabel(isCollapsed ? "Expand subtree (\(hiddenCount) hidden)" : "Collapse subtree")
+    }
+
+    private func findNode(id: String) -> TopologyNode? {
+        if let vendor = topologyVM.vendorNodes.first(where: { $0.id == id }) { return vendor }
+        func walk(_ nodes: [TopologyNode]) -> TopologyNode? {
+            for node in nodes {
+                if node.id == id { return node }
+                if let found = walk(node.children) { return found }
+            }
+            return nil
+        }
+        return walk(topologyVM.roots)
+    }
+
+    private func endpoint(for node: TopologyNode) -> String? {
+        if let op = operators.first(where: { $0.npub == node.id }) { return op.mcpEndpointURL }
+        if let auth = authorities.first(where: { $0.npub == node.id }) { return auth.mcpEndpointURL }
+        return nil
+    }
+}
+
+private struct PulseModifier: ViewModifier {
+    let color: Color
+    @State private var pulse = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(pulse ? 0.25 : 0.9)
+            .animation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true), value: pulse)
+            .onAppear { pulse = true }
+            .accessibilityHidden(true)
+    }
+}
+
+enum VendorBandLayout {
+    static func place(vendors: [TopologyNode], tree: TreeLayout.LayoutResult) -> [String: CGPoint] {
+        guard !vendors.isEmpty else { return [:] }
+        let maxY = tree.nodes.map(\.position.y).max() ?? 60
+        let y = maxY + 120
+        let spacing: CGFloat = 100
+        let totalWidth = CGFloat(max(vendors.count - 1, 0)) * spacing
+        let startX = max(60, (tree.canvasSize.width - totalWidth) / 2)
+        var positions: [String: CGPoint] = [:]
+        for (index, vendor) in vendors.enumerated() {
+            positions[vendor.id] = CGPoint(x: startX + CGFloat(index) * spacing, y: y)
+        }
+        return positions
     }
 }
 
@@ -424,4 +727,3 @@ enum TreeLayout {
         return (allNodes, allEdges, childWidths)
     }
 }
-

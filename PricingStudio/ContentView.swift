@@ -226,16 +226,26 @@ struct ContentView: View {
                     }
                 }
             }
-            .inspector(isPresented: $showingAssistant) {
-                AssistantPanelView(
-                    assistantVM: assistantVM,
-                    context: buildAppContext(),
-                    onToggleFullScreen: {
-                        showingAssistant = false
-                        assistantFullScreen = true
-                    }
-                )
-                .inspectorColumnWidth(min: 300, ideal: 360, max: 480)
+            .inspector(isPresented: detailInspectorPresented) {
+                if showingAssistant {
+                    AssistantPanelView(
+                        assistantVM: assistantVM,
+                        context: buildAppContext(),
+                        onToggleFullScreen: {
+                            showingAssistant = false
+                            assistantFullScreen = true
+                        }
+                    )
+                    .inspectorColumnWidth(min: 300, ideal: 360, max: 480)
+                } else if horizontalSizeClass != .compact, let op = operatorVM.operatorForStats {
+                    OperatorStatsSheet(
+                        operator_: op,
+                        stats: nil,
+                        embeddedInInspector: true,
+                        onClose: { operatorVM.operatorForStats = nil }
+                    )
+                    .inspectorColumnWidth(min: 360, ideal: 520, max: 780)
+                }
             }
             .fullScreenCover(isPresented: $assistantFullScreen) {
                 AssistantPanelView(
@@ -340,7 +350,7 @@ struct ContentView: View {
                 EditOperatorSheet(viewModel: operatorVM, operator_: op, pricingVM: pricingVM)
             }
         }
-        .sheet(item: $operatorVM.operatorForStats) { op in
+        .sheet(item: compactStatsOperator) { op in
             OperatorStatsSheet(
                 operator_: op,
                 stats: nil
@@ -936,6 +946,30 @@ struct ContentView: View {
         detailTab = .messages
     }
 
+    private var compactStatsOperator: Binding<Operator?> {
+        Binding(
+            get: { horizontalSizeClass == .compact ? operatorVM.operatorForStats : nil },
+            set: { operatorVM.operatorForStats = $0 }
+        )
+    }
+
+    private var detailInspectorPresented: Binding<Bool> {
+        Binding(
+            get: {
+                showingAssistant
+                    || (horizontalSizeClass != .compact && operatorVM.operatorForStats != nil)
+            },
+            set: { presented in
+                if !presented {
+                    showingAssistant = false
+                    if horizontalSizeClass != .compact {
+                        operatorVM.operatorForStats = nil
+                    }
+                }
+            }
+        )
+    }
+
     private func selectEntity(npub: String, tier: NetworkTier) {
         switch tier {
         case .primeAuthority, .authority:
@@ -954,6 +988,8 @@ struct ContentView: View {
             }
         case .oracle:
             break  // Oracle tap handled by OracleChatView sheet in NetworkTopologyView
+        case .vendor:
+            break
         }
     }
 

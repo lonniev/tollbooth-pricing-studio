@@ -1148,11 +1148,14 @@ actor MCPService {
 
     // MARK: - Service Status
 
-    /// Call `service_status` on an operator's MCP endpoint.
-    /// Returns the versions dictionary (package → version string) or nil if the tool isn't found.
-    func callServiceStatus(
+    /// Raw `service_status` JSON, including the Phase 1A `telemetry_version` /
+    /// `telemetry` snapshot (`enabled`, tools, demand, llm, http.hosts, db,
+    /// jobs, process). Returns nil when the endpoint has no `service_status` tool.
+    /// Decode with `NodeVitalsDecoder`; `telemetry == nil` or `enabled == false`
+    /// is unsensed.
+    func callServiceStatusData(
         endpointURL: URL
-    ) async throws -> [String: String]? {
+    ) async throws -> Data? {
         await traffic(.outbound, label: "Service Status", detail: "SSE → \(endpointURL.absoluteString)")
 
         let client = Client(name: "PricingStudio", version: "1.0.0")
@@ -1181,6 +1184,17 @@ actor MCPService {
         }
 
         await traffic(.inbound, label: "Service Status", detail: String(text.prefix(4000)))
+        return data
+    }
+
+    /// Call `service_status` on an operator's MCP endpoint.
+    /// Returns the versions dictionary (package → version string) or nil if the tool isn't found.
+    func callServiceStatus(
+        endpointURL: URL
+    ) async throws -> [String: String]? {
+        guard let data = try await callServiceStatusData(endpointURL: endpointURL) else {
+            return nil
+        }
 
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw MCPError.invalidResponse
@@ -1217,6 +1231,18 @@ actor MCPService {
         }
 
         return versions.isEmpty ? nil : versions
+    }
+
+    /// Decode the live `service_status` telemetry snapshot for one node.
+    /// Missing or disabled telemetry returns unsensed vitals.
+    func callServiceStatusVitals(
+        endpointURL: URL,
+        nodeId: String
+    ) async throws -> NodeVitals {
+        guard let data = try await callServiceStatusData(endpointURL: endpointURL) else {
+            return .unsensed(nodeId: nodeId, reachable: true)
+        }
+        return NodeVitalsDecoder.decode(data: data, nodeId: nodeId, reachable: true)
     }
 
     // MARK: - Register Authority Npub (Claim)
