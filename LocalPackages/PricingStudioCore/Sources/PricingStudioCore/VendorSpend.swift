@@ -532,7 +532,8 @@ public enum VendorSpend {
         if absValue >= 1000 {
             return String(format: "%@$%.1fk", sign, absValue / 1000)
         }
-        if absValue >= 10 {
+        // Compact bar labels: keep cents under $100, whole dollars from $100.
+        if absValue >= 100 {
             return String(format: "%@$%.0f", sign, absValue)
         }
         return String(format: "%@$%.2f", sign, absValue)
@@ -595,11 +596,20 @@ public enum VendorSpendDecoder {
     /// Decode a `network_vendor_spend` JSON object. Invalid JSON yields nil;
     /// a partial object still produces a snapshot.
     public static func decode(data: Data) -> VendorSpendSnapshot? {
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return try? JSONDecoder().decode(VendorSpendSnapshot.self, from: data)
+        }
+        // Unwrap `{"result": {...}}` before Codable. A wrapped payload still
+        // "succeeds" JSONDecoder because every snapshot field has a default,
+        // which would drop summary and vendors.
+        if json["result"] is [String: Any]
+            || json["vendors"] != nil
+            || json["summary"] != nil
+            || json["vendor_spend_version"] != nil {
+            return decode(json: json)
+        }
         if let snapshot = try? JSONDecoder().decode(VendorSpendSnapshot.self, from: data) {
             return snapshot
-        }
-        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            return nil
         }
         return decode(json: json)
     }

@@ -156,9 +156,16 @@ final class VendorSpendDecodingTests: XCTestCase {
     func testCodableRoundTripAndResultEnvelope() throws {
         let original = FleetObservabilityFixtures.sampleVendorSpend()
         let encoded = try JSONEncoder().encode(original)
+        let encodedJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertNotNil(encodedJSON["vendor_spend_version"])
+        XCTAssertNotNil(encodedJSON["fetched_at"])
+        let summaryJSON = try XCTUnwrap(encodedJSON["summary"] as? [String: Any])
+        XCTAssertEqual((summaryJSON["patron_revenue_sats_24h"] as? NSNumber)?.intValue, 15000)
         let decoded = try JSONDecoder().decode(VendorSpendSnapshot.self, from: encoded)
         XCTAssertEqual(decoded.summary.dailyBurnUsd, original.summary.dailyBurnUsd, accuracy: 0.0001)
+        XCTAssertEqual(decoded.summary.patronRevenueSats24h, 15000)
         XCTAssertEqual(decoded.vendors.count, original.vendors.count)
+        XCTAssertEqual(decoded.vendor(id: "neon")?.status, "ok")
 
         let enveloped = """
         { "result": \(FleetObservabilityFixtures.sampleVendorSpendJSON) }
