@@ -1,0 +1,1 @@
+- Network Topology keeps Layer 1 self-sensed vendor edges after Layer 2 vendor spend loads, mapping known hosts onto the canonical vendor band and drawing a compact zoom, reset, and fit-to-screen control on the canvas.

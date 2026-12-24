@@ -231,8 +231,9 @@ final class TopologyViewModel {
     }
 
     var vendorNodes: [TopologyNode] {
+        let observations = layer1VendorObservations
         if let vendorSpend {
-            return vendorSpend.orderedVendors.map { row in
+            var nodes = vendorSpend.orderedVendors.map { row in
                 TopologyNode(
                     id: row.topologyId,
                     displayName: row.name,
@@ -240,37 +241,69 @@ final class TopologyViewModel {
                     children: []
                 )
             }
+            let existing = Set(nodes.map(\.id))
+            for extra in VendorEdgeFilter.extraVendorNodes(
+                observations: observations,
+                existingIds: existing,
+                canonicalize: true
+            ) {
+                nodes.append(TopologyNode(
+                    id: extra.id,
+                    displayName: extra.displayName,
+                    tier: .vendor,
+                    children: []
+                ))
+            }
+            return nodes
         }
         var seen: [String: TopologyNode] = [:]
-        for vitals in vitalsByNpub.values {
-            for vendor in vitals.vendors {
-                let id = VendorEdgeFilter.vendorId(forHost: vendor.host)
-                if seen[id] == nil {
-                    seen[id] = TopologyNode(id: id, displayName: vendor.name, tier: .vendor, children: [])
-                }
+        for observation in observations {
+            let id = VendorEdgeFilter.resolvedVendorId(
+                host: observation.host,
+                name: observation.name,
+                canonicalize: false
+            )
+            if seen[id] == nil {
+                seen[id] = TopologyNode(
+                    id: id,
+                    displayName: observation.name,
+                    tier: .vendor,
+                    children: []
+                )
             }
         }
         return seen.values.sorted { $0.displayName < $1.displayName }
     }
 
     var vendorEdges: [VendorEdge] {
+        let observations = layer1VendorObservations
         if let vendorSpend {
-            return VendorSpend.vendorEdges(
-                snapshot: vendorSpend,
-                operatorIdsBySlug: operatorIdsBySlug
+            return VendorEdgeFilter.mergedEdges(
+                layer2: VendorSpend.vendorEdges(
+                    snapshot: vendorSpend,
+                    operatorIdsBySlug: operatorIdsBySlug
+                ),
+                layer1: observations,
+                canonicalize: true
             )
         }
-        var edges: [VendorEdge] = []
+        return VendorEdgeFilter.layer1Edges(observations: observations, canonicalize: false)
+    }
+
+    private var layer1VendorObservations: [VendorEdgeFilter.Layer1VendorObservation] {
+        var observations: [VendorEdgeFilter.Layer1VendorObservation] = []
         for (npub, vitals) in vitalsByNpub {
             for vendor in vitals.vendors {
-                edges.append(VendorEdge(
+                observations.append(VendorEdgeFilter.Layer1VendorObservation(
                     operatorId: npub,
-                    vendorId: VendorEdgeFilter.vendorId(forHost: vendor.host),
-                    costSats: vendor.costSats > 0 ? vendor.costSats : vendor.durationSeconds
+                    host: vendor.host,
+                    name: vendor.name,
+                    costSats: vendor.costSats,
+                    durationSeconds: vendor.durationSeconds
                 ))
             }
         }
-        return edges
+        return observations
     }
 
     var operatorIdsBySlug: [String: String] {
