@@ -1,0 +1,1 @@
+- Network Topology surveys operators and Authorities concurrently and paints each node as soon as its `service_status` read returns, so one cold Horizon container no longer holds the whole canvas static. Vendor spend loads on the same pass without waiting for slow vitals, and a cancelled or superseded poll never writes stale results.

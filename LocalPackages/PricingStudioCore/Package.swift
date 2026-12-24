@@ -33,7 +33,9 @@ import PackageDescription
 // (PaymentApproval, NWCClient, PaymentConsentInbox, WatchifierPhoneRegistration),
 // and in-memory fleet observability (NodeVitals decoding, lens weighting,
 // vendor-edge filtering, Fleet Telemetry Bar aggregation, and Layer 2
-// vendor-spend snapshot decoding / operator-slug reconciliation).
+// vendor-spend snapshot decoding / operator-slug reconciliation,
+// and concurrent fleet vitals streaming so topology nodes light up as
+// each `service_status` read returns).
 // Mirrors the DPYCAuthKit local-package pattern.
 let package = Package(
     name: "PricingStudioCore",
