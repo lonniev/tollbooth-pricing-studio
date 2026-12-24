@@ -39,6 +39,45 @@ final class FleetTelemetryAggregationTests: XCTestCase {
         XCTAssertEqual(FleetTelemetry.formatSats(54_000), "54.0k")
     }
 
+    func testCoverageRatioIdleShareAndMarginHealth() {
+        let sensed = FleetObservabilityFixtures.sensedVitals(nodeId: "a")
+        let bleed = FleetObservabilityFixtures.bleedVitals(nodeId: "b")
+        let snap = FleetTelemetry.aggregate([sensed, bleed])
+
+        XCTAssertEqual(snap.coverageRatio, 2.0 / 21.0, accuracy: 0.0001)
+        XCTAssertEqual(snap.idleShareOfBurn, 90.0 / 720.0, accuracy: 0.0001)
+        XCTAssertEqual(snap.marginHealth, .positive)
+
+        let unsensed = FleetTelemetry.aggregate([
+            FleetObservabilityFixtures.unsensedVitals(nodeId: "x")
+        ])
+        XCTAssertEqual(unsensed.coverageRatio, 0, accuracy: 0.0001)
+        XCTAssertEqual(unsensed.idleShareOfBurn, 0, accuracy: 0.0001)
+        XCTAssertEqual(unsensed.marginHealth, .flat)
+
+        let losing = FleetTelemetrySnapshot(
+            burnSatsPerDay: 500,
+            idleFloorSatsPerDay: 500,
+            projected30DaySats: 15_000,
+            patronRevenueSatsPerDay: 100,
+            netMarginSatsPerDay: -400,
+            alertCount: 1,
+            selfSensingCount: 21,
+            selfSensingCapacity: 21
+        )
+        XCTAssertEqual(losing.coverageRatio, 1, accuracy: 0.0001)
+        XCTAssertEqual(losing.idleShareOfBurn, 1, accuracy: 0.0001)
+        XCTAssertEqual(losing.marginHealth, .negative)
+    }
+
+    func testUnitRatioClampsAndRejectsEmptyDenominator() {
+        XCTAssertEqual(FleetTelemetry.unitRatio(numerator: 1, denominator: 4), 0.25, accuracy: 0.0001)
+        XCTAssertEqual(FleetTelemetry.unitRatio(numerator: 9, denominator: 4), 1, accuracy: 0.0001)
+        XCTAssertEqual(FleetTelemetry.unitRatio(numerator: -2, denominator: 4), 0, accuracy: 0.0001)
+        XCTAssertEqual(FleetTelemetry.unitRatio(numerator: 3, denominator: 0), 0, accuracy: 0.0001)
+        XCTAssertEqual(FleetTelemetry.unitRatio(numerator: 3, denominator: -8), 0, accuracy: 0.0001)
+    }
+
     func testSampleVitalsByNpubRoundRobinsSensedBleedAndUnsensed() {
         let map = FleetObservabilityFixtures.sampleVitalsByNpub(nodeIds: ["a", "b", "c", "d"])
         XCTAssertEqual(map["a"]?.selfSensing, true)
