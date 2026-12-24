@@ -151,15 +151,17 @@ struct OperatorObservabilityPanel: View {
                     metricRow("Demand", usdOrDash(row.demandCostUsd))
                     metricRow("30d", usdOrDash(row.projected30dUsd))
                 } else if row.isError {
-                    Text(row.error ?? "Error")
+                    Text(NeonErrorCopy.display(row.error ?? "Error"))
                         .font(.caption)
                         .foregroundStyle(.orange)
-                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 } else if let hint = row.details.hint, !hint.isEmpty {
-                    Text(hint)
+                    Text(NeonErrorCopy.display(hint))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     Text("Not configured")
                         .font(.caption)

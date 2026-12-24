@@ -1,0 +1,1 @@
+- Operator Secrets rows that are still unset now show an inline Set button, matching Rotate, so a single required or optional credential can be delivered without opening the full bundle. Persistence Status and vendor-spend cards format Neon non-200 JSON into short plain-English notes instead of dumping raw response bodies.

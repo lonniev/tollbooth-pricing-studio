@@ -1,15 +1,20 @@
 import SwiftUI
 import PricingStudioCore
 
-/// Per-row Rotate for a single vaulted operator secret (issue #153).
+/// Per-row Set / Rotate for a single operator secret (issue #153).
 ///
 /// Prefers the wheel's `update_operator_credential(field, value)` tool — a
 /// surgical merge that rewrites one field and leaves every other vaulted
 /// secret alone. When that tool is missing (older wheel), falls back to the
 /// Secure Courier path with only this field listed, so a partial reply still
 /// merges surgically via `receive_credentials`.
+///
+/// `action` is `.rotate` for an already-vaulted field and `.set` for a still-
+/// empty one. Copy, courier mode, and the confirm button follow that action;
+/// the write path is shared.
 struct RotateCredentialSheet: View {
     let fieldKey: String
+    var action: OperatorSecretRotation.RowAction = .rotate
     let operatorName: String
     let operatorNpub: String
     let endpointURL: URL
@@ -41,11 +46,11 @@ struct RotateCredentialSheet: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } footer: {
-                    Text("Only this secret is rewritten. Every other vaulted credential stays as it is.")
+                    Text(footerCopy)
                 }
 
-                Section("New value") {
-                    SecureField("Paste the new secret", text: $value)
+                Section(action == .set ? "Value" : "New value") {
+                    SecureField(action == .set ? "Paste the secret" : "Paste the new secret", text: $value)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .font(.body.monospaced())
@@ -58,7 +63,9 @@ struct RotateCredentialSheet: View {
                     } label: {
                         HStack {
                             if phase == .saving { ProgressView().controlSize(.small) }
-                            Text(phase == .saving ? "Rotating…" : "Rotate \(fieldLabel)")
+                            Text(phase == .saving
+                                 ? OperatorSecretRotation.singleFieldSavingLabel(action: action)
+                                 : OperatorSecretRotation.singleFieldConfirmLabel(action: action, fieldKey: fieldKey))
                         }
                     }
                     .disabled(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || phase == .saving || phase == .done)
@@ -79,7 +86,7 @@ struct RotateCredentialSheet: View {
                     }
                 }
             }
-            .navigationTitle("Rotate Secret")
+            .navigationTitle(OperatorSecretRotation.singleFieldSheetTitle(action: action))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -94,6 +101,15 @@ struct RotateCredentialSheet: View {
                     }
                 }
             }
+        }
+    }
+
+    private var footerCopy: String {
+        switch action {
+        case .rotate:
+            return "Only this secret is rewritten. Every other vaulted credential stays as it is."
+        case .set:
+            return "Only this secret is written. Every other vaulted credential stays as it is."
         }
     }
 
@@ -121,21 +137,30 @@ struct RotateCredentialSheet: View {
     }
 
     private func fallbackToCourier() {
-        let plan = OperatorSecretRotation.planSingleRotation(
-            fieldKey: fieldKey,
-            configured: [
-                OperatorSecretRotation.Field(
-                    key: fieldKey, category: "secret", isConfigured: true
-                )
-            ]
-        )
+        let plan: OperatorSecretRotation.Plan
+        let mode: OperatorSecretRotation.Mode
+        switch action {
+        case .rotate:
+            plan = OperatorSecretRotation.planSingleRotation(
+                fieldKey: fieldKey,
+                configured: [
+                    OperatorSecretRotation.Field(
+                        key: fieldKey, category: "secret", isConfigured: true
+                    )
+                ]
+            )
+            mode = .rotate
+        case .set:
+            plan = OperatorSecretRotation.planSingleSet(fieldKey: fieldKey)
+            mode = .deliver
+        }
         onRequestCourier?(CourierParams(
             operatorName: operatorName,
             operatorNpub: operatorNpub,
             endpointURL: endpointURL,
             credentialService: credentialService,
             missingSecrets: OperatorSecretRotation.courierSecretLabels(for: plan),
-            mode: .rotate
+            mode: mode
         ))
         dismiss()
     }

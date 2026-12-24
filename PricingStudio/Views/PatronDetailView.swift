@@ -834,8 +834,8 @@ struct AccountStatementView: View {
     /// accidental send does nothing (issue #153).
     @State private var rotateSelection: Set<String> = []
     @State private var showingRotatePicker = false
-    /// Per-row Rotate target — opens `RotateCredentialSheet` for one field.
-    @State private var rotatingFieldKey: String?
+    /// Per-row Set/Rotate target — opens `RotateCredentialSheet` for one field.
+    @State private var credentialFieldAction: OperatorSecretRotation.CredentialFieldTarget?
 
     private enum ForgetState { case idle, forgetting, done(String), error(String) }
 
@@ -1142,21 +1142,15 @@ struct AccountStatementView: View {
                             .foregroundStyle(.green)
                         Text(fieldLabel(field.field))
                             .font(.caption2)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
                         // Per-row Rotate on a healthy operator (issue #153).
                         // Prefers update_operator_credential; courier is fallback.
-                        if field.category == "secret" || field.category.isEmpty,
-                           ownEndpoint != nil {
-                            Button {
-                                rotatingFieldKey = field.field
-                            } label: {
-                                Text("Rotate")
-                                    .font(.caption2.bold())
-                            }
-                            .buttonStyle(.borderless)
-                            .tint(.orange)
-                            .accessibilityIdentifier("operatorSecretRotate_\(field.field)")
-                        }
+                        inlineSecretActionButton(
+                            field: field.field,
+                            category: field.category,
+                            isConfigured: true
+                        )
                     }
                 }
 
@@ -1168,6 +1162,13 @@ struct AccountStatementView: View {
                         Text(fieldLabel(field.field))
                             .font(.caption2)
                             .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        inlineSecretActionButton(
+                            field: field.field,
+                            category: field.category,
+                            isConfigured: false
+                        )
                     }
                 }
 
@@ -1179,6 +1180,13 @@ struct AccountStatementView: View {
                         Text("\(fieldLabel(field.field)) (optional)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        inlineSecretActionButton(
+                            field: field.field,
+                            category: field.category,
+                            isConfigured: false
+                        )
                     }
                 }
 
@@ -1319,21 +1327,22 @@ struct AccountStatementView: View {
             Text("This removes the vaulted credentials. Re-deliver via Secure Courier to use this service again.")
         }
         .sheet(isPresented: Binding(
-            get: { rotatingFieldKey != nil },
-            set: { if !$0 { rotatingFieldKey = nil } }
+            get: { credentialFieldAction != nil },
+            set: { if !$0 { credentialFieldAction = nil } }
         )) {
-            if let key = rotatingFieldKey,
+            if let target = credentialFieldAction,
                let ep = ownEndpoint,
                let url = URL(string: ep) {
                 RotateCredentialSheet(
-                    fieldKey: key,
+                    fieldKey: target.key,
+                    action: target.action,
                     operatorName: ownName.isEmpty ? serviceName : ownName,
                     operatorNpub: patronNpub,
                     endpointURL: url,
                     credentialService: onboardingStatus?.credentialService ?? "operator",
                     onRequestCourier: onRequestCourier,
                     onFinished: {
-                        rotatingFieldKey = nil
+                        credentialFieldAction = nil
                         Task { await loadOnboardingStatus() }
                     }
                 )
@@ -1393,5 +1402,36 @@ struct AccountStatementView: View {
 
     private func fieldLabel(_ field: String) -> String {
         OperatorSecretRotation.fieldLabel(field)
+    }
+
+    /// Inline Rotate (configured) or Set (unset) on a couriered secret row.
+    /// Non-secret / read-only fields stay without a per-row control.
+    @ViewBuilder
+    private func inlineSecretActionButton(
+        field: String,
+        category: String,
+        isConfigured: Bool
+    ) -> some View {
+        if let action = OperatorSecretRotation.rowAction(
+            isConfigured: isConfigured,
+            category: category
+        ), ownEndpoint != nil {
+            Button {
+                credentialFieldAction = OperatorSecretRotation.CredentialFieldTarget(
+                    key: field,
+                    action: action
+                )
+            } label: {
+                Text(action == .set ? "Set" : "Rotate")
+                    .font(.caption2.bold())
+            }
+            .buttonStyle(.borderless)
+            .tint(.orange)
+            .accessibilityIdentifier(
+                action == .set
+                    ? "operatorSecretSet_\(field)"
+                    : "operatorSecretRotate_\(field)"
+            )
+        }
     }
 }
