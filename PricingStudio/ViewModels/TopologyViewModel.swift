@@ -136,7 +136,7 @@ final class TopologyViewModel {
         // operator is self-sensing yet, so Phase 1C UX is visible before 1B.
         if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1",
            next.values.allSatisfy({ !$0.selfSensing }) {
-            next.merge(PreviewData.sampleVitalsByNpub(operators: operators)) { _, fixture in fixture }
+            next.merge(SampleFleetVitals.sampleVitalsByNpub(operators: operators)) { _, fixture in fixture }
         }
 
         vitalsByNpub = next
@@ -146,7 +146,7 @@ final class TopologyViewModel {
     private func seedPreviewVitalsIfNeeded(operators: [Operator]) {
         guard vitalsByNpub.isEmpty else { return }
         if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
-            vitalsByNpub = PreviewData.sampleVitalsByNpub(operators: operators)
+            vitalsByNpub = SampleFleetVitals.sampleVitalsByNpub(operators: operators)
             fleetSnapshot = FleetTelemetry.aggregate(Array(vitalsByNpub.values))
         }
     }

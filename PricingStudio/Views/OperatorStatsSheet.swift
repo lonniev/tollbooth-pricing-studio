@@ -303,7 +303,7 @@ struct OperatorStatsSheet: View {
         }
         if vitals?.selfSensing != true,
            ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
-            vitals = PreviewData.sampleSensedVitals
+            vitals = SampleFleetVitals.sampleSensedVitals
         }
     }
 

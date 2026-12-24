@@ -239,4 +239,26 @@ public enum FleetObservabilityFixtures {
             fetchedAt: Date(timeIntervalSince1970: 1_798_113_600)
         )
     }
+
+    /// Round-robin sensed / bleed / unsensed fixtures for example canvases.
+    /// Available in Release so TestFlight can show Phase 1C before wheels
+    /// publish live telemetry.
+    public static func sampleVitalsByNpub(nodeIds: [String]) -> [String: NodeVitals] {
+        var map: [String: NodeVitals] = [:]
+        for (index, nodeId) in nodeIds.enumerated() {
+            switch index % 3 {
+            case 0:
+                map[nodeId] = sensedVitals(nodeId: nodeId)
+            case 1:
+                map[nodeId] = bleedVitals(nodeId: nodeId)
+            default:
+                map[nodeId] = unsensedVitals(nodeId: nodeId)
+            }
+        }
+        if map.isEmpty {
+            let fallback = sensedVitals()
+            map[fallback.nodeId] = fallback
+        }
+        return map
+    }
 }

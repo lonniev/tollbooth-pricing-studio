@@ -38,4 +38,20 @@ final class FleetTelemetryAggregationTests: XCTestCase {
         XCTAssertEqual(FleetTelemetry.formatSats(2460), "2460")
         XCTAssertEqual(FleetTelemetry.formatSats(54_000), "54.0k")
     }
+
+    func testSampleVitalsByNpubRoundRobinsSensedBleedAndUnsensed() {
+        let map = FleetObservabilityFixtures.sampleVitalsByNpub(nodeIds: ["a", "b", "c", "d"])
+        XCTAssertEqual(map["a"]?.selfSensing, true)
+        XCTAssertEqual(map["a"]?.burnSatsPerDay ?? -1, 0, accuracy: 0.01)
+        XCTAssertEqual(map["b"]?.burnSatsPerDay ?? -1, 720, accuracy: 0.01)
+        XCTAssertEqual(map["c"]?.selfSensing, false)
+        XCTAssertEqual(map["d"]?.selfSensing, true)
+        XCTAssertEqual(Set(map.keys), ["a", "b", "c", "d"])
+    }
+
+    func testSampleVitalsByNpubEmptyCanvasFallsBackToSensedFixture() {
+        let map = FleetObservabilityFixtures.sampleVitalsByNpub(nodeIds: [])
+        XCTAssertEqual(map.count, 1)
+        XCTAssertEqual(map.values.first?.selfSensing, true)
+    }
 }

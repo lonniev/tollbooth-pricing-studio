@@ -102,26 +102,12 @@ enum PreviewData {
         trancheLifetime: nil
     )
 
-    static let sampleSensedVitals = FleetObservabilityFixtures.sensedVitals(nodeId: sampleOperatorNpub)
+    static let sampleSensedVitals = SampleFleetVitals.sampleSensedVitals
     static let sampleBleedVitals = FleetObservabilityFixtures.bleedVitals()
     static let sampleUnsensedVitals = FleetObservabilityFixtures.unsensedVitals()
 
     /// Map fixture telemetry onto the operators currently on the canvas.
     static func sampleVitalsByNpub(operators: [Operator]) -> [String: NodeVitals] {
-        var map: [String: NodeVitals] = [:]
-        for (index, op) in operators.enumerated() {
-            switch index % 3 {
-            case 0:
-                map[op.npub] = FleetObservabilityFixtures.sensedVitals(nodeId: op.npub)
-            case 1:
-                map[op.npub] = FleetObservabilityFixtures.bleedVitals(nodeId: op.npub)
-            default:
-                map[op.npub] = FleetObservabilityFixtures.unsensedVitals(nodeId: op.npub)
-            }
-        }
-        if map.isEmpty {
-            map[sampleOperatorNpub] = sampleSensedVitals
-        }
-        return map
+        SampleFleetVitals.sampleVitalsByNpub(operators: operators)
     }
 }

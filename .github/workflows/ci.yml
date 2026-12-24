@@ -3,7 +3,9 @@
 # The existing testflight.yml `build` runs only on push to main (it signs + uploads to
 # TestFlight), so it never gated PRs. This workflow compiles the iOS app and the
 # independent watchOS app on a PR with no secrets (CODE_SIGNING_ALLOWED=NO). The
-# `build` job is the status check branch protection requires. It runs on
+# `build` job is the status check branch protection requires. It compiles Debug
+# and Release: Preview Content is a development asset, so a Debug-only gate
+# missed the Release archive failure that shipped in #256. It runs on
 # pull_request ONLY, so it never collides with testflight's push-time `build`.
 name: CI
 
@@ -34,7 +36,7 @@ jobs:
             -scheme PricingStudio \
             -clonedSourcePackagesDirPath $RUNNER_TEMP/spm
 
-      - name: Build (simulator, no signing)
+      - name: Build Debug (simulator, no signing)
         run: |
           set -o pipefail
           # -skipPackagePluginValidation: SwiftPM build plugins must be explicitly
@@ -47,6 +49,21 @@ jobs:
           # pinning below every release that adds one.
           xcodebuild build \
             -scheme PricingStudio \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -clonedSourcePackagesDirPath $RUNNER_TEMP/spm \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+
+      - name: Build Release (simulator, no signing)
+        run: |
+          set -o pipefail
+          # Release strips DEVELOPMENT_ASSET_PATHS (Preview Content), which is
+          # how #256 compiled on this Debug-only job and then failed the
+          # TestFlight archive. Catch that class of error on the PR.
+          xcodebuild build \
+            -scheme PricingStudio \
+            -configuration Release \
             -destination 'generic/platform=iOS Simulator' \
             -clonedSourcePackagesDirPath $RUNNER_TEMP/spm \
             -skipPackagePluginValidation \
@@ -78,14 +95,27 @@ jobs:
             -scheme PricingStudioWatch \
             -clonedSourcePackagesDirPath $RUNNER_TEMP/spm
 
-      - name: Build Watch (watchOS Simulator, no signing)
+      - name: Build Watch Debug (watchOS Simulator, no signing)
         run: |
           set -o pipefail
           xcodebuild build \
             -scheme PricingStudioWatch \
+            -configuration Debug \
             -destination 'generic/platform=watchOS Simulator' \
             -clonedSourcePackagesDirPath $RUNNER_TEMP/spm \
             -derivedDataPath $RUNNER_TEMP/dd \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+
+      - name: Build Watch Release (watchOS Simulator, no signing)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -scheme PricingStudioWatch \
+            -configuration Release \
+            -destination 'generic/platform=watchOS Simulator' \
+            -clonedSourcePackagesDirPath $RUNNER_TEMP/spm \
+            -derivedDataPath $RUNNER_TEMP/dd-release \
             -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 
