@@ -117,11 +117,7 @@ final class TopologyViewModel {
                 continue
             }
             do {
-                if let data = try await mcp.callServiceStatusData(endpointURL: url) {
-                    next[op.npub] = NodeVitalsDecoder.decode(data: data, nodeId: op.npub, reachable: true)
-                } else {
-                    next[op.npub] = .unsensed(nodeId: op.npub, reachable: true)
-                }
+                next[op.npub] = try await mcp.callServiceStatusVitals(endpointURL: url, nodeId: op.npub)
             } catch {
                 next[op.npub] = .unreachable(nodeId: op.npub)
             }
@@ -130,11 +126,7 @@ final class TopologyViewModel {
         for auth in authorities where !auth.isPrime {
             guard let urlStr = auth.mcpEndpointURL, let url = URL(string: urlStr) else { continue }
             do {
-                if let data = try await mcp.callServiceStatusData(endpointURL: url) {
-                    next[auth.npub] = NodeVitalsDecoder.decode(data: data, nodeId: auth.npub, reachable: true)
-                } else {
-                    next[auth.npub] = .unsensed(nodeId: auth.npub, reachable: true)
-                }
+                next[auth.npub] = try await mcp.callServiceStatusVitals(endpointURL: url, nodeId: auth.npub)
             } catch {
                 next[auth.npub] = .unreachable(nodeId: auth.npub)
             }
@@ -184,7 +176,7 @@ final class TopologyViewModel {
                 edges.append(VendorEdge(
                     operatorId: npub,
                     vendorId: VendorEdgeFilter.vendorId(forHost: vendor.host),
-                    costSats: vendor.costSats
+                    costSats: vendor.costSats > 0 ? vendor.costSats : vendor.durationSeconds
                 ))
             }
         }

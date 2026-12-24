@@ -7,20 +7,29 @@ public struct NodeVitals: Equatable, Sendable, Identifiable {
 
     public var nodeId: String
     public var telemetryVersion: Int?
-    /// True when the wheel published a telemetry snapshot.
+    /// True when the wheel published an enabled telemetry snapshot.
     public var selfSensing: Bool
     public var reachable: Bool
     public var aliveness: Aliveness
     public var wheelVersion: String?
     public var slug: String?
+    public var otlpEnabled: Bool
 
     public var toolCalls: Int
+    public var toolDenied: Int
     public var toolSats: Int
     public var demand: Double
+    public var demandMinute: Int
+    public var demandHour: Int
     public var llmTokens: Int
+    public var llmInputTokens: Int
+    public var llmOutputTokens: Int
     public var neonQueries: Int
+    public var jobRuns: Int
     public var processRSSMB: Double?
+    public var processRSSBytes: Int?
     public var processCPUPct: Double?
+    public var processCPUSeconds: Double?
     public var processUptimeSeconds: Double?
 
     public var burnSatsPerDay: Double
@@ -37,13 +46,22 @@ public struct NodeVitals: Equatable, Sendable, Identifiable {
         aliveness: Aliveness,
         wheelVersion: String? = nil,
         slug: String? = nil,
+        otlpEnabled: Bool = false,
         toolCalls: Int = 0,
+        toolDenied: Int = 0,
         toolSats: Int = 0,
         demand: Double = 0,
+        demandMinute: Int = 0,
+        demandHour: Int = 0,
         llmTokens: Int = 0,
+        llmInputTokens: Int = 0,
+        llmOutputTokens: Int = 0,
         neonQueries: Int = 0,
+        jobRuns: Int = 0,
         processRSSMB: Double? = nil,
+        processRSSBytes: Int? = nil,
         processCPUPct: Double? = nil,
+        processCPUSeconds: Double? = nil,
         processUptimeSeconds: Double? = nil,
         burnSatsPerDay: Double = 0,
         idleFloorSatsPerDay: Double = 0,
@@ -58,13 +76,22 @@ public struct NodeVitals: Equatable, Sendable, Identifiable {
         self.aliveness = aliveness
         self.wheelVersion = wheelVersion
         self.slug = slug
+        self.otlpEnabled = otlpEnabled
         self.toolCalls = toolCalls
+        self.toolDenied = toolDenied
         self.toolSats = toolSats
         self.demand = demand
+        self.demandMinute = demandMinute
+        self.demandHour = demandHour
         self.llmTokens = llmTokens
+        self.llmInputTokens = llmInputTokens
+        self.llmOutputTokens = llmOutputTokens
         self.neonQueries = neonQueries
+        self.jobRuns = jobRuns
         self.processRSSMB = processRSSMB
+        self.processRSSBytes = processRSSBytes
         self.processCPUPct = processCPUPct
+        self.processCPUSeconds = processCPUSeconds
         self.processUptimeSeconds = processUptimeSeconds
         self.burnSatsPerDay = burnSatsPerDay
         self.idleFloorSatsPerDay = idleFloorSatsPerDay
@@ -73,7 +100,7 @@ public struct NodeVitals: Equatable, Sendable, Identifiable {
         self.fetchedAt = fetchedAt
     }
 
-    /// Old wheel, missing wheel, or a status payload with no telemetry block.
+    /// Old wheel, missing wheel, `telemetry == nil`, or `telemetry.enabled == false`.
     public static func unsensed(
         nodeId: String,
         reachable: Bool,
@@ -152,20 +179,28 @@ public struct VendorBill: Equatable, Sendable, Identifiable, Hashable {
     public var name: String
     public var calls: Int
     public var costSats: Double
+    public var durationSeconds: Double
 
-    public init(host: String, name: String? = nil, calls: Int = 0, costSats: Double = 0) {
+    public init(
+        host: String,
+        name: String? = nil,
+        calls: Int = 0,
+        costSats: Double = 0,
+        durationSeconds: Double = 0
+    ) {
         self.host = host
         self.name = name ?? host
         self.calls = calls
         self.costSats = costSats
+        self.durationSeconds = durationSeconds
     }
 }
 
 // MARK: - Decoding
 
 public enum NodeVitalsDecoder {
-    /// Decode a `service_status` JSON object. Missing telemetry yields the
-    /// unsensed fallback rather than throwing.
+    /// Decode a `service_status` JSON object. Missing telemetry, JSON null,
+    /// or `enabled == false` yields the unsensed fallback rather than throwing.
     public static func decode(
         data: Data,
         nodeId: String,
@@ -186,11 +221,9 @@ public enum NodeVitalsDecoder {
     ) -> NodeVitals {
         let wheel = string(json["tollbooth_dpyc_version"]) ?? string(json["version"])
         let slug = string(json["slug"])
-        let telemetry = telemetryObject(in: json)
         let version = int(json["telemetry_version"])
-            ?? telemetry.flatMap { int($0["telemetry_version"]) }
 
-        guard let telemetry, version != nil || !telemetry.isEmpty else {
+        guard let telemetry = telemetryObject(in: json) else {
             return .unsensed(
                 nodeId: nodeId,
                 reachable: reachable,
@@ -200,44 +233,55 @@ public enum NodeVitalsDecoder {
             )
         }
 
-        let tools = dict(telemetry["tools"]) ?? dict(telemetry["tool"]) ?? [:]
-        let llm = dict(telemetry["llm"]) ?? [:]
-        let neon = dict(telemetry["neon"]) ?? [:]
-        let process = dict(telemetry["process"]) ?? dict(telemetry["process_stats"]) ?? [:]
-        let cost = dict(telemetry["cost"]) ?? dict(telemetry["money"]) ?? [:]
+        if bool(telemetry["enabled"]) == false {
+            return .unsensed(
+                nodeId: nodeId,
+                reachable: reachable,
+                wheelVersion: wheel,
+                slug: slug,
+                fetchedAt: fetchedAt
+            )
+        }
 
-        let toolCalls = int(tools["calls"]) ?? int(telemetry["tool_calls"]) ?? 0
-        let toolSats = int(tools["sats"]) ?? int(telemetry["tool_sats"]) ?? int(telemetry["sats"]) ?? 0
-        let demand = double(tools["demand"]) ?? double(telemetry["demand"]) ?? 0
-        let llmTokens = int(llm["tokens"])
-            ?? int(llm["total_tokens"])
-            ?? int(telemetry["llm_tokens"])
-            ?? 0
-        let neonQueries = int(neon["queries"]) ?? int(telemetry["neon_queries"]) ?? 0
+        let tools = dict(telemetry["tools"]) ?? [:]
+        let llm = dict(telemetry["llm"]) ?? [:]
+        let db = dict(telemetry["db"]) ?? [:]
+        let jobs = dict(telemetry["jobs"]) ?? [:]
+        let process = dict(telemetry["process"]) ?? [:]
+
+        let toolCalls = int(tools["calls"]) ?? 0
+        let toolDenied = int(tools["denied"]) ?? 0
+        let toolSats = int(tools["sats_debited"]) ?? int(tools["sats"]) ?? 0
+
+        let demandTotals = demandTotals(from: telemetry["demand"])
+        let demandScore = demandScore(minute: demandTotals.minute, hour: demandTotals.hour)
+
+        let inputTokens = int(llm["input_tokens"]) ?? 0
+        let outputTokens = int(llm["output_tokens"]) ?? 0
+        let llmTokens = inputTokens + outputTokens
+        let neonQueries = int(db["operations"]) ?? 0
+        let jobRuns = int(jobs["runs"]) ?? 0
+
+        let rssBytes = int(process["rss_bytes"])
+        let rssMB = rssBytes.map { Double($0) / 1_048_576.0 }
+            ?? double(process["rss_mb"])
+        let cpuSeconds = double(process["cpu_seconds"])
+        let uptime = double(process["uptime_seconds"]) ?? double(process["uptime_s"])
+        let cpuPct: Double?
+        if let explicit = double(process["cpu_pct"]) ?? double(process["cpu"]) {
+            cpuPct = explicit
+        } else if let cpuSeconds, let uptime, uptime > 0 {
+            cpuPct = min(100, max(0, (cpuSeconds / uptime) * 100))
+        } else {
+            cpuPct = nil
+        }
 
         let vendors = decodeVendors(telemetry)
-        let vendorCost = vendors.reduce(0.0) { $0 + $1.costSats }
+        let patron = Double(toolSats)
+        // Phase 1A snapshots report HTTP duration by host, not vendor-billed sats.
+        let burn = vendors.reduce(0.0) { $0 + $1.costSats }
 
-        let patron = double(cost["patron_revenue_sats_per_day"])
-            ?? double(cost["patron_sats"])
-            ?? double(telemetry["patron_revenue_sats_per_day"])
-            ?? Double(toolSats)
-        let idle = double(cost["idle_floor_sats_per_day"])
-            ?? double(telemetry["idle_floor_sats_per_day"])
-            ?? 0
-        let burn = double(cost["burn_sats_per_day"])
-            ?? double(telemetry["burn_sats_per_day"])
-            ?? (vendorCost + idle)
-
-        let alive: Aliveness
-        if !reachable {
-            alive = .down
-        } else if let stamp = string(telemetry["sampled_at"]) ?? string(json["sampled_at"]),
-                  isStale(stamp, now: fetchedAt) {
-            alive = .stale
-        } else {
-            alive = .live
-        }
+        let alive: Aliveness = reachable ? .live : .down
 
         return NodeVitals(
             nodeId: nodeId,
@@ -247,59 +291,76 @@ public enum NodeVitalsDecoder {
             aliveness: alive,
             wheelVersion: wheel,
             slug: slug,
+            otlpEnabled: bool(telemetry["otlp"]) ?? false,
             toolCalls: toolCalls,
+            toolDenied: toolDenied,
             toolSats: toolSats,
-            demand: demand,
+            demand: demandScore,
+            demandMinute: demandTotals.minute,
+            demandHour: demandTotals.hour,
             llmTokens: llmTokens,
+            llmInputTokens: inputTokens,
+            llmOutputTokens: outputTokens,
             neonQueries: neonQueries,
-            processRSSMB: double(process["rss_mb"]) ?? double(process["rssMb"]),
-            processCPUPct: double(process["cpu_pct"]) ?? double(process["cpu"]),
-            processUptimeSeconds: double(process["uptime_s"]) ?? double(process["uptime_seconds"]),
+            jobRuns: jobRuns,
+            processRSSMB: rssMB,
+            processRSSBytes: rssBytes,
+            processCPUPct: cpuPct,
+            processCPUSeconds: cpuSeconds,
+            processUptimeSeconds: uptime,
             burnSatsPerDay: burn,
-            idleFloorSatsPerDay: idle,
+            idleFloorSatsPerDay: 0,
             patronRevenueSatsPerDay: patron,
             vendors: vendors,
             fetchedAt: fetchedAt
         )
     }
 
+    /// `telemetry` must be an object. Missing, null, or a non-object is unsensed.
     private static func telemetryObject(in json: [String: Any]) -> [String: Any]? {
-        if let nested = dict(json["telemetry"]) { return nested }
-        if json["telemetry_version"] != nil,
-           json["tools"] != nil || json["tool_calls"] != nil || json["upstream"] != nil {
-            return json
+        guard let raw = json["telemetry"], !(raw is NSNull) else { return nil }
+        return raw as? [String: Any]
+    }
+
+    private static func demandTotals(from raw: Any?) -> (minute: Int, hour: Int) {
+        guard let map = raw as? [String: Any] else { return (0, 0) }
+        var minute = 0
+        var hour = 0
+        for (_, value) in map {
+            guard let row = value as? [String: Any] else { continue }
+            minute += int(row["minute"]) ?? 0
+            hour += int(row["hour"]) ?? 0
         }
-        return nil
+        return (minute, hour)
+    }
+
+    /// Map per-tool minute/hour gauges onto a 0...1 surge score.
+    private static func demandScore(minute: Int, hour: Int) -> Double {
+        if hour > 0 {
+            return min(1, Double(minute) * 60.0 / Double(hour))
+        }
+        if minute > 0 {
+            return min(1, Double(minute) / 10.0)
+        }
+        return 0
     }
 
     private static func decodeVendors(_ telemetry: [String: Any]) -> [VendorBill] {
-        let raw = telemetry["upstream"]
-            ?? telemetry["upstream_hosts"]
-            ?? telemetry["vendors"]
-        guard let list = raw as? [Any] else { return [] }
-        return list.compactMap { item in
-            if let host = item as? String, !host.isEmpty {
-                return VendorBill(host: host)
+        if let http = dict(telemetry["http"]), let hosts = dict(http["hosts"]) {
+            return hosts.keys.sorted().compactMap { host in
+                guard !host.isEmpty, let row = dict(hosts[host]) else { return nil }
+                let count = int(row["count"]) ?? 0
+                let duration = double(row["sum"]) ?? 0
+                return VendorBill(
+                    host: host,
+                    name: host,
+                    calls: count,
+                    costSats: 0,
+                    durationSeconds: duration
+                )
             }
-            guard let row = item as? [String: Any] else { return nil }
-            let host = string(row["host"]) ?? string(row["vendor"]) ?? string(row["name"])
-            guard let host, !host.isEmpty else { return nil }
-            return VendorBill(
-                host: host,
-                name: string(row["name"]) ?? string(row["vendor"]) ?? host,
-                calls: int(row["calls"]) ?? 0,
-                costSats: double(row["cost_sats"]) ?? double(row["sats"]) ?? double(row["cost"]) ?? 0
-            )
         }
-    }
-
-    private static func isStale(_ stamp: String, now: Date) -> Bool {
-        let isoFrac = ISO8601DateFormatter()
-        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime]
-        guard let date = isoFrac.date(from: stamp) ?? iso.date(from: stamp) else { return false }
-        return now.timeIntervalSince(date) > 15 * 60
+        return []
     }
 
     private static func dict(_ value: Any?) -> [String: Any]? {
@@ -327,6 +388,20 @@ public enum NodeVitalsDecoder {
         if let i = value as? Int { return Double(i) }
         if let n = value as? NSNumber { return n.doubleValue }
         if let s = value as? String { return Double(s) }
+        return nil
+    }
+
+    private static func bool(_ value: Any?) -> Bool? {
+        if let b = value as? Bool { return b }
+        if let n = value as? NSNumber { return n.boolValue }
+        if let i = value as? Int { return i != 0 }
+        if let s = value as? String {
+            switch s.lowercased() {
+            case "true", "1", "yes": return true
+            case "false", "0", "no": return false
+            default: return nil
+            }
+        }
         return nil
     }
 }

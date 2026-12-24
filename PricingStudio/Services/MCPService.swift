@@ -1148,8 +1148,11 @@ actor MCPService {
 
     // MARK: - Service Status
 
-    /// Raw `service_status` JSON, including an optional `telemetry` snapshot.
-    /// Returns nil when the endpoint has no `service_status` tool.
+    /// Raw `service_status` JSON, including the Phase 1A `telemetry_version` /
+    /// `telemetry` snapshot (`enabled`, tools, demand, llm, http.hosts, db,
+    /// jobs, process). Returns nil when the endpoint has no `service_status` tool.
+    /// Decode with `NodeVitalsDecoder`; `telemetry == nil` or `enabled == false`
+    /// is unsensed.
     func callServiceStatusData(
         endpointURL: URL
     ) async throws -> Data? {
@@ -1228,6 +1231,18 @@ actor MCPService {
         }
 
         return versions.isEmpty ? nil : versions
+    }
+
+    /// Decode the live `service_status` telemetry snapshot for one node.
+    /// Missing or disabled telemetry returns unsensed vitals.
+    func callServiceStatusVitals(
+        endpointURL: URL,
+        nodeId: String
+    ) async throws -> NodeVitals {
+        guard let data = try await callServiceStatusData(endpointURL: endpointURL) else {
+            return .unsensed(nodeId: nodeId, reachable: true)
+        }
+        return NodeVitalsDecoder.decode(data: data, nodeId: nodeId, reachable: true)
     }
 
     // MARK: - Register Authority Npub (Claim)

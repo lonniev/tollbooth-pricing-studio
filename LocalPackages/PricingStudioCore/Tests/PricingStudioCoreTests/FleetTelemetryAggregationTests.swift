@@ -11,11 +11,11 @@ final class FleetTelemetryAggregationTests: XCTestCase {
 
         let snap = FleetTelemetry.aggregate([sensed, bleed, unsensed, down])
 
-        XCTAssertEqual(snap.burnSatsPerDay, 1100 + 720, accuracy: 0.01)
-        XCTAssertEqual(snap.idleFloorSatsPerDay, 140 + 90, accuracy: 0.01)
-        XCTAssertEqual(snap.projected30DaySats, (1100 + 720) * 30, accuracy: 0.01)
+        XCTAssertEqual(snap.burnSatsPerDay, 0 + 720, accuracy: 0.01)
+        XCTAssertEqual(snap.idleFloorSatsPerDay, 0 + 90, accuracy: 0.01)
+        XCTAssertEqual(snap.projected30DaySats, 720 * 30, accuracy: 0.01)
         XCTAssertEqual(snap.patronRevenueSatsPerDay, 2460 + 180, accuracy: 0.01)
-        XCTAssertEqual(snap.netMarginSatsPerDay, (2460 + 180) - (1100 + 720), accuracy: 0.01)
+        XCTAssertEqual(snap.netMarginSatsPerDay, (2460 + 180) - 720, accuracy: 0.01)
         XCTAssertEqual(snap.selfSensingCount, 2)
         XCTAssertEqual(snap.selfSensingCapacity, 21)
         XCTAssertEqual(snap.coverageLabel, "2 / 21")

@@ -55,9 +55,9 @@ final class TopologyLensWeightingTests: XCTestCase {
     func testMoneyLensSizesByBurnRelativeToFleetMax() {
         let rich = FleetObservabilityFixtures.sensedVitals()
         let poor = FleetObservabilityFixtures.bleedVitals()
-        let richLook = TopologyLensWeighting.appearance(lens: .money, vitals: rich, fleetMaxBurn: 1100)
-        let poorLook = TopologyLensWeighting.appearance(lens: .money, vitals: poor, fleetMaxBurn: 1100)
-        XCTAssertGreaterThan(richLook.radiusScale, poorLook.radiusScale)
+        let richLook = TopologyLensWeighting.appearance(lens: .money, vitals: rich, fleetMaxBurn: 720)
+        let poorLook = TopologyLensWeighting.appearance(lens: .money, vitals: poor, fleetMaxBurn: 720)
+        XCTAssertGreaterThan(poorLook.radiusScale, richLook.radiusScale)
         XCTAssertGreaterThan(richLook.heatmap, poorLook.heatmap)
     }
 

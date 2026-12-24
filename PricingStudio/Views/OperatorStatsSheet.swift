@@ -294,11 +294,10 @@ struct OperatorStatsSheet: View {
             return
         }
         do {
-            if let data = try await MCPService().callServiceStatusData(endpointURL: endpoint) {
-                vitals = NodeVitalsDecoder.decode(data: data, nodeId: operator_.npub, reachable: true)
-            } else {
-                vitals = .unsensed(nodeId: operator_.npub, reachable: true)
-            }
+            vitals = try await MCPService().callServiceStatusVitals(
+                endpointURL: endpoint,
+                nodeId: operator_.npub
+            )
         } catch {
             vitals = .unreachable(nodeId: operator_.npub)
         }

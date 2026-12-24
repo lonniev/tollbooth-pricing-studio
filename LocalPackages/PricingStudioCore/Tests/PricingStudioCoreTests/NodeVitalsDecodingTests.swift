@@ -3,6 +3,41 @@ import XCTest
 
 final class NodeVitalsDecodingTests: XCTestCase {
 
+    func testDecodesExactPhase1ATelemetryContract() {
+        let vitals = NodeVitalsDecoder.decode(
+            data: Data(FleetObservabilityFixtures.phase1ATelemetryJSON.utf8),
+            nodeId: "npub1phase1a",
+            fetchedAt: Date(timeIntervalSince1970: 1_798_117_512)
+        )
+
+        XCTAssertTrue(vitals.selfSensing)
+        XCTAssertEqual(vitals.telemetryVersion, 1)
+        XCTAssertEqual(vitals.aliveness, .live)
+        XCTAssertFalse(vitals.otlpEnabled)
+        XCTAssertEqual(vitals.toolCalls, 12)
+        XCTAssertEqual(vitals.toolDenied, 1)
+        XCTAssertEqual(vitals.toolSats, 420)
+        XCTAssertEqual(vitals.demandMinute, 3)
+        XCTAssertEqual(vitals.demandHour, 42)
+        XCTAssertEqual(vitals.demand, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(vitals.llmInputTokens, 12_000)
+        XCTAssertEqual(vitals.llmOutputTokens, 1_800)
+        XCTAssertEqual(vitals.llmTokens, 13_800)
+        XCTAssertEqual(vitals.neonQueries, 18)
+        XCTAssertEqual(vitals.jobRuns, 2)
+        XCTAssertEqual(vitals.processRSSBytes, 67_108_864)
+        XCTAssertEqual(vitals.processRSSMB ?? 0, 64, accuracy: 0.01)
+        XCTAssertEqual(vitals.processCPUSeconds ?? 0, 0.42, accuracy: 0.0001)
+        XCTAssertEqual(vitals.processUptimeSeconds ?? 0, 312.5, accuracy: 0.0001)
+        XCTAssertEqual(vitals.processCPUPct ?? 0, (0.42 / 312.5) * 100, accuracy: 0.001)
+        XCTAssertEqual(vitals.vendors.count, 1)
+        XCTAssertEqual(vitals.vendors[0].host, "api.anthropic.com")
+        XCTAssertEqual(vitals.vendors[0].calls, 3)
+        XCTAssertEqual(vitals.vendors[0].durationSeconds, 4.5, accuracy: 0.0001)
+        XCTAssertEqual(vitals.patronRevenueSatsPerDay, 420, accuracy: 0.01)
+        XCTAssertEqual(vitals.pulse, .surge)
+    }
+
     func testDecodesTelemetrySnapshotFromServiceStatus() {
         let vitals = FleetObservabilityFixtures.sensedVitals()
 
@@ -11,21 +46,14 @@ final class NodeVitalsDecodingTests: XCTestCase {
         XCTAssertEqual(vitals.aliveness, .live)
         XCTAssertEqual(vitals.toolCalls, 1840)
         XCTAssertEqual(vitals.toolSats, 2460)
-        XCTAssertEqual(vitals.demand, 0.72, accuracy: 0.0001)
         XCTAssertEqual(vitals.llmTokens, 128_400)
         XCTAssertEqual(vitals.neonQueries, 2200)
         XCTAssertEqual(vitals.processRSSMB ?? 0, 146, accuracy: 0.01)
-        XCTAssertEqual(vitals.processCPUPct ?? 0, 7.4, accuracy: 0.01)
-        XCTAssertEqual(vitals.burnSatsPerDay, 1100, accuracy: 0.01)
-        XCTAssertEqual(vitals.idleFloorSatsPerDay, 140, accuracy: 0.01)
-        XCTAssertEqual(vitals.patronRevenueSatsPerDay, 2460, accuracy: 0.01)
         XCTAssertEqual(vitals.vendors.count, 3)
-        XCTAssertEqual(vitals.vendors[0].host, "api.openai.com")
-        XCTAssertEqual(vitals.vendors[0].costSats, 820, accuracy: 0.01)
-        XCTAssertEqual(vitals.pulse, .surge)
-        XCTAssertFalse(vitals.hasShortfall)
-        XCTAssertEqual(vitals.costCoveredShare, 1, accuracy: 0.0001)
+        XCTAssertEqual(Set(vitals.vendors.map(\.host)), ["api.neon.tech", "api.open-meteo.com", "api.openai.com"])
+        XCTAssertEqual(vitals.patronRevenueSatsPerDay, 2460, accuracy: 0.01)
         XCTAssertEqual(vitals.wheelVersion, "0.141.0")
+        XCTAssertEqual(vitals.pulse, .surge)
     }
 
     func testMissingTelemetryFallsBackToUnsensed() {
@@ -40,6 +68,29 @@ final class NodeVitalsDecodingTests: XCTestCase {
         XCTAssertNil(vitals.pulse)
         XCTAssertEqual(vitals.wheelVersion, "0.140.0")
         XCTAssertEqual(vitals.slug, "schwab")
+    }
+
+    func testNullTelemetryIsUnsensed() {
+        let vitals = NodeVitalsDecoder.decode(
+            data: Data(FleetObservabilityFixtures.telemetryNullJSON.utf8),
+            nodeId: "npub1null"
+        )
+        XCTAssertFalse(vitals.selfSensing)
+        XCTAssertEqual(vitals.aliveness, .unknown)
+        XCTAssertEqual(vitals.wheelVersion, "0.141.0")
+    }
+
+    func testDisabledTelemetryIsUnsensedDashedRing() {
+        let vitals = NodeVitalsDecoder.decode(
+            data: Data(FleetObservabilityFixtures.telemetryDisabledJSON.utf8),
+            nodeId: "npub1off"
+        )
+        XCTAssertFalse(vitals.selfSensing)
+        XCTAssertTrue(vitals.reachable)
+        XCTAssertEqual(vitals.aliveness, .unknown)
+        XCTAssertEqual(vitals.toolCalls, 0)
+        XCTAssertNil(vitals.pulse)
+        XCTAssertEqual(vitals.slug, "sample")
     }
 
     func testUnreachableNodeIsDownAndUnsensed() {

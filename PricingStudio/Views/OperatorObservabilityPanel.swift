@@ -94,7 +94,11 @@ struct OperatorObservabilityPanel: View {
         observabilityCard(title: "Vendor-billed cost") {
             if let vendors = vitals?.vendors, !vendors.isEmpty {
                 ForEach(vendors.prefix(4)) { vendor in
-                    metricRow(vendor.name, FleetTelemetry.formatSats(vendor.costSats))
+                    if vendor.costSats > 0 {
+                        metricRow(vendor.name, FleetTelemetry.formatSats(vendor.costSats))
+                    } else {
+                        metricRow(vendor.name, "\(vendor.calls)×")
+                    }
                 }
                 metricRow("LLM tok", compactCount(vitals?.llmTokens ?? 0))
                 metricRow("Neon q", compactCount(vitals?.neonQueries ?? 0))
