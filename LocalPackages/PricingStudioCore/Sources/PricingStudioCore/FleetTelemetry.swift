@@ -34,6 +34,35 @@ public struct FleetTelemetrySnapshot: Equatable, Sendable {
     public var coverageLabel: String {
         "\(selfSensingCount) / \(selfSensingCapacity)"
     }
+
+    /// Sensed operators as a 0...1 share of fleet capacity. Zero when capacity is 0.
+    public var coverageRatio: Double {
+        FleetTelemetry.unitRatio(
+            numerator: Double(selfSensingCount),
+            denominator: Double(selfSensingCapacity)
+        )
+    }
+
+    /// Idle floor as a 0...1 share of daily burn. Zero when burn is 0.
+    public var idleShareOfBurn: Double {
+        FleetTelemetry.unitRatio(
+            numerator: idleFloorSatsPerDay,
+            denominator: burnSatsPerDay
+        )
+    }
+
+    public var marginHealth: FleetMarginHealth {
+        if netMarginSatsPerDay > 0 { return .positive }
+        if netMarginSatsPerDay < 0 { return .negative }
+        return .flat
+    }
+}
+
+/// Sign of fleet net margin for the telemetry bar health glyph.
+public enum FleetMarginHealth: String, Equatable, Sendable {
+    case positive
+    case flat
+    case negative
 }
 
 public enum FleetTelemetry {
@@ -74,5 +103,11 @@ public enum FleetTelemetry {
             return String(format: "%.1fk", k)
         }
         return "\(rounded)"
+    }
+
+    /// Clamp `numerator / denominator` into 0...1. Non-positive denominators yield 0.
+    public static func unitRatio(numerator: Double, denominator: Double) -> Double {
+        guard denominator > 0, numerator.isFinite, denominator.isFinite else { return 0 }
+        return min(1, max(0, numerator / denominator))
     }
 }
