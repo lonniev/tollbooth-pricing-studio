@@ -32,7 +32,8 @@ import PackageDescription
 // consent drain / watermark rules, and iPhone Watchifier registration
 // (PaymentApproval, NWCClient, PaymentConsentInbox, WatchifierPhoneRegistration),
 // and in-memory fleet observability (NodeVitals decoding, lens weighting,
-// vendor-edge filtering, Fleet Telemetry Bar aggregation).
+// vendor-edge filtering, Fleet Telemetry Bar aggregation, and Layer 2
+// vendor-spend snapshot decoding / operator-slug reconciliation).
 // Mirrors the DPYCAuthKit local-package pattern.
 let package = Package(
     name: "PricingStudioCore",

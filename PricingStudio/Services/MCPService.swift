@@ -1959,6 +1959,86 @@ actor MCPService {
         return try JSONDecoder().decode(NeonPersistenceHealth.self, from: payloadData)
     }
 
+    /// Call the restricted `network_vendor_spend` tool on an Authority's MCP
+    /// endpoint. Same owner gate as `network_persistence_health`. A missing
+    /// tool (Authority wheel `< 0.142.0`) throws `capabilityUnavailable` so
+    /// the topology canvas can stay calm. `forceRefresh` skips the Authority's
+    /// one-hour snapshot cache.
+    func callNetworkVendorSpend(
+        authorityURL: URL,
+        authorityNpub: String,
+        forceRefresh: Bool = false
+    ) async throws -> VendorSpendSnapshot {
+        await traffic(
+            .outbound,
+            label: "Vendor Spend",
+            detail: "SSE → \(authorityURL.absoluteString) authority=\(authorityNpub.prefix(16))… force=\(forceRefresh)"
+        )
+
+        let client = Client(name: "PricingStudio", version: "1.0.0")
+        let transport = await makeTransport(endpoint: authorityURL, as: .npub(authorityNpub))
+        defer { Task { await client.disconnect() } }
+
+        try await client.connect(transport: transport)
+
+        let allTools = try await listAllTools(client: client)
+        guard let tool = allTools.first(where: { $0.name.contains("network_vendor_spend") }) else {
+            await traffic(.error, label: "Vendor Spend", detail: "No network_vendor_spend tool found")
+            throw MCPError.capabilityUnavailable(
+                capability: "network_vendor_spend",
+                detail: "This Authority’s wheel doesn’t offer vendor spend yet."
+            )
+        }
+
+        let (content, isError) = try await client.callTool(
+            name: tool.name,
+            arguments: ["force_refresh": .bool(forceRefresh)]
+        )
+
+        if isError == true {
+            let errorText = content.compactMap { extractText($0) }.joined(separator: "\n")
+            await traffic(.error, label: "Vendor Spend Error", detail: errorText)
+            if Self.isMissingVendorSpendTool(errorText) {
+                throw MCPError.capabilityUnavailable(
+                    capability: "network_vendor_spend",
+                    detail: "This Authority’s wheel doesn’t offer vendor spend yet."
+                )
+            }
+            throw MCPError.toolCallFailed(errorText)
+        }
+
+        guard let text = content.compactMap({ extractText($0) }).first,
+              let data = text.data(using: .utf8) else {
+            throw MCPError.invalidResponse
+        }
+
+        await traffic(.inbound, label: "Vendor Spend", detail: String(text.prefix(4000)))
+        try await throwIfSoftError(text: text, label: "Vendor Spend")
+
+        let payloadData: Data
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let result = obj["result"] as? [String: Any] {
+            payloadData = try JSONSerialization.data(withJSONObject: result)
+        } else {
+            payloadData = data
+        }
+
+        if let snapshot = VendorSpendDecoder.decode(data: payloadData) {
+            return snapshot
+        }
+        throw MCPError.invalidResponse
+    }
+
+    /// Older Authorities answer an unknown tool with method-not-found rather
+    /// than omitting it from `tools/list`.
+    static func isMissingVendorSpendTool(_ text: String) -> Bool {
+        let lowered = text.lowercased()
+        return lowered.contains("method not found")
+            || lowered.contains("unknown tool")
+            || lowered.contains("unknown method")
+            || lowered.contains("network_vendor_spend") && lowered.contains("not found")
+    }
+
     func callGetOnboardingStatus(
         endpointURL: URL
     ) async throws -> OnboardingStatus {

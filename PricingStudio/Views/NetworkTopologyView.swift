@@ -24,7 +24,10 @@ struct NetworkTopologyView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            FleetTelemetryBar(snapshot: topologyVM.fleetSnapshot)
+            FleetTelemetryBar(
+                snapshot: topologyVM.fleetSnapshot,
+                vendorSpend: topologyVM.vendorSpend
+            )
             Divider()
             graphContent
         }
@@ -76,6 +79,9 @@ struct NetworkTopologyView: View {
                 npub: node.tier == .vendor ? node.displayName : node.id,
                 endpointURL: endpoint(for: node),
                 vitals: topologyVM.vitalsByNpub[node.id],
+                vendorSpend: topologyVM.vendorSpend,
+                vendorRow: topologyVM.vendorSpendRow(forTopologyId: node.id),
+                operatorSlug: topologyVM.vitalsByNpub[node.id]?.slug,
                 onOpen: node.tier == .vendor ? nil : {
                     onNodeSelected?(node.id, node.tier)
                 },
@@ -101,6 +107,7 @@ struct NetworkTopologyView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                vendorSpendRefreshControl
                 if !isCompact {
                     legendView
                 }
@@ -108,6 +115,30 @@ struct NetworkTopologyView: View {
             lensPicker
         }
         .padding()
+    }
+
+    private var vendorSpendRefreshControl: some View {
+        Menu {
+            Button("Refresh") {
+                Task {
+                    await topologyVM.refreshVendorSpend(
+                        authorities: authorities,
+                        forceRefresh: false
+                    )
+                }
+            }
+            Button("Force refresh") {
+                Task {
+                    await topologyVM.forceRefreshVendorSpend(authorities: authorities)
+                }
+            }
+        } label: {
+            Image(systemName: "arrow.clockwise")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+        }
+        .accessibilityLabel("Refresh vendor spend")
     }
 
     private var lensPicker: some View {
@@ -264,11 +295,22 @@ struct NetworkTopologyView: View {
             ForEach(visibleVendorEdges) { edge in
                 if let from = position(of: edge.operatorId, in: layout, vendors: vendorLayout),
                    let to = vendorLayout[edge.vendorId] {
-                    Path { path in
-                        path.move(to: from)
-                        path.addLine(to: to)
+                    Group {
+                        Path { path in
+                            path.move(to: from)
+                            path.addLine(to: to)
+                        }
+                        .stroke(Color.mint.opacity(0.55), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+                        if zoomBand == .metrics, topologyVM.vendorSpend != nil {
+                            Text(VendorSpend.formatUSD(edge.costSats))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .position(
+                                    x: (from.x + to.x) / 2,
+                                    y: (from.y + to.y) / 2
+                                )
+                        }
                     }
-                    .stroke(Color.mint.opacity(0.55), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
                 }
             }
 
@@ -308,6 +350,7 @@ struct NetworkTopologyView: View {
     }
 
     private func shouldShowVendor(_ vendorId: String, visibleEdges: [VendorEdge]) -> Bool {
+        if topologyVM.vendorSpend != nil { return true }
         if lens == .money { return true }
         if selectedNpub == vendorId { return true }
         return visibleEdges.contains(where: { $0.vendorId == vendorId })
@@ -390,6 +433,7 @@ struct NetworkTopologyView: View {
         )
         let radius = node.tier.nodeRadius * appearance.radiusScale
         let fill = heatmapColor(for: node, vitals: vitals, appearance: appearance)
+        let vendorRow = topologyVM.vendorSpendRow(forTopologyId: node.id)
 
         return VStack(spacing: 4) {
             ZStack(alignment: .bottomTrailing) {
@@ -407,7 +451,7 @@ struct NetworkTopologyView: View {
                     }
 
                     Circle()
-                        .fill(fill.opacity(isSelected ? 1.0 : appearance.fillOpacity))
+                        .fill(fill.opacity(vendorFillOpacity(vendorRow, selected: isSelected, fallback: appearance.fillOpacity)))
                         .frame(width: radius * 2, height: radius * 2)
 
                     Circle()
@@ -444,6 +488,14 @@ struct NetworkTopologyView: View {
                     }
                 }
 
+                if vendorRow?.isError == true {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.orange)
+                        .background(Circle().fill(Color(.systemBackground)))
+                        .offset(x: radius * 0.7, y: radius * 0.7)
+                }
+
                 if hasDescendants, let onToggleCollapse {
                     disclosureBadge(
                         isCollapsed: isCollapsed,
@@ -467,14 +519,27 @@ struct NetworkTopologyView: View {
             if zoomBand == .metrics, let metric = metricCaption(for: node, vitals: vitals) {
                 Text(metric)
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(vendorRow?.isError == true ? Color.orange : Color.secondary)
                     .lineLimit(1)
                     .frame(width: 80)
             }
         }
     }
 
+    private func vendorFillOpacity(_ row: VendorSpendRow?, selected: Bool, fallback: Double) -> Double {
+        guard let row else { return selected ? 1.0 : fallback }
+        if selected { return 1.0 }
+        if row.isNotConfigured { return 0.18 }
+        if row.isError { return 0.55 }
+        return 0.85
+    }
+
     private func heatmapColor(for node: TopologyNode, vitals: NodeVitals?, appearance: LensAppearance) -> Color {
+        if node.tier == .vendor, let row = topologyVM.vendorSpendRow(forTopologyId: node.id) {
+            if row.isError { return .orange }
+            if row.isNotConfigured { return .gray }
+            return node.tier.color
+        }
         guard zoomBand == .heatmap || lens != .overview else { return node.tier.color }
         switch lens {
         case .overview:
@@ -489,6 +554,10 @@ struct NetworkTopologyView: View {
         case .resources:
             return Color(hue: 0.58 - appearance.heatmap * 0.58, saturation: 0.75, brightness: 0.9)
         case .money:
+            if topologyVM.vendorSpend != nil, node.tier == .operator {
+                let billed = topologyVM.attributedVendorSpend(forOperator: node.id, displayName: node.displayName)
+                return billed > 0 ? .mint : .gray
+            }
             return (vitals?.netMarginSatsPerDay ?? 0) >= 0 ? .green : .red
         }
     }
@@ -510,7 +579,17 @@ struct NetworkTopologyView: View {
     }
 
     private func metricCaption(for node: TopologyNode, vitals: NodeVitals?) -> String? {
-        guard node.tier != .vendor else { return nil }
+        if node.tier == .vendor {
+            guard let row = topologyVM.vendorSpendRow(forTopologyId: node.id) else { return nil }
+            if row.isError { return "Error" }
+            if row.isNotConfigured { return "Setup" }
+            let daily = row.dailyCostUsd.map(VendorSpend.formatUSD) ?? "—"
+            return row.estimated ? "\(daily) ~est" : daily
+        }
+        if topologyVM.vendorSpend != nil, node.tier == .operator, lens == .money {
+            let billed = topologyVM.attributedVendorSpend(forOperator: node.id, displayName: node.displayName)
+            return billed > 0 ? VendorSpend.formatUSD(billed) : "—"
+        }
         guard let vitals else { return "—" }
         if !vitals.selfSensing { return "unsensed" }
         switch lens {

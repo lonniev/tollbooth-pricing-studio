@@ -10,4 +10,7 @@ enum SampleFleetVitals {
     static func sampleVitalsByNpub(operators: [Operator]) -> [String: NodeVitals] {
         FleetObservabilityFixtures.sampleVitalsByNpub(nodeIds: operators.map(\.npub))
     }
+
+    /// Layer 2 vendor-billed spend for preview and TestFlight canvases.
+    static let sampleVendorSpend = FleetObservabilityFixtures.sampleVendorSpend()
 }
