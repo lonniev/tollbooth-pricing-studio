@@ -24,6 +24,8 @@ struct SettingsSheet: View {
     @State private var watchifierURL: String = WatchifierPreferences.load().bridgeURLString
     @State private var approvalsOnWatch: Bool = WatchifierPreferences.approvalsOnWatchEnabled()
     @State private var watchifierURLError: String?
+    @State private var relaySettings = RelaySettings.shared
+    @State private var refreshingRelays = false
 
     // Per-role model slugs (not secret — UserDefaults)
     @State private var owlSlug: String = ModelRoleSettings.slug(for: .owl)
@@ -114,6 +116,35 @@ struct SettingsSheet: View {
                             Text(status).foregroundStyle(.green)
                         }
                     }
+                }
+
+                // MARK: - Relays
+
+                Section {
+                    if relaySettings.relays.isEmpty {
+                        Text("Loading relays…")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(relaySettings.relays, id: \.self) { relay in
+                            Text(URL(string: relay)?.host ?? relay)
+                                .font(.body.monospaced())
+                        }
+                    }
+                    Button {
+                        refreshRelays()
+                    } label: {
+                        HStack {
+                            Text("Refresh Relays")
+                            if refreshingRelays {
+                                Spacer()
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                    }
+                    .disabled(refreshingRelays)
+                    .accessibilityIdentifier("refreshRelaysButton")
+                } header: {
+                    Label("Relays", systemImage: "antenna.radiowaves.left.and.right")
                 }
 
                 // MARK: - Nostr Polling
@@ -236,6 +267,14 @@ struct SettingsSheet: View {
             lines.append(error)
         }
         return lines.joined(separator: " ")
+    }
+
+    private func refreshRelays() {
+        refreshingRelays = true
+        Task {
+            await RelaySettings.shared.refresh(force: true)
+            refreshingRelays = false
+        }
     }
 
     private func persistWatchifierURL() {

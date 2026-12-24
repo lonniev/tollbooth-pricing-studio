@@ -317,6 +317,11 @@ final class DMPollingService {
                         }
                         self.lastPollAt = Date()
                         let isCourierLog = CourierPayload.isCourierTraffic(content: dm.content, tags: dm.tags)
+                        if isCourierLog, let rendezvous = RelayRegistry.advertisedRendezvous(
+                            content: dm.content, tags: dm.tags
+                        ) {
+                            Task { await RelaySettings.shared.ensureRendezvous(rendezvous) }
+                        }
                         let preview = isCourierLog
                             ? "content=[REDACTED courier]"
                             : "content=\(NWCLogRedaction.redact(String(dm.content.prefix(40))))"
@@ -424,6 +429,17 @@ final class DMPollingService {
         }
     }
 
+    /// If a courier DM names a rendezvous the cache does not hold, refresh
+    /// the registry so the next drain includes a newly promoted primary.
+    private func refreshUnknownCourierRelays(in dms: [DecryptedDM]) {
+        for dm in dms {
+            guard let rendezvous = RelayRegistry.advertisedRendezvous(
+                content: dm.content, tags: dm.tags
+            ) else { continue }
+            Task { await RelaySettings.shared.ensureRendezvous(rendezvous) }
+        }
+    }
+
     /// Badge and banner for one live inbound DM. Relays replay their backlog on
     /// every (re)connect, so the durable event store collapses repeats to one
     /// announcement. Delivery to the chat happens before this and is not gated
@@ -456,6 +472,7 @@ final class DMPollingService {
     private func applyResults(_ results: [DMPollResult]) async {
         var updated = unreadCounts
         for r in results {
+            refreshUnknownCourierRelays(in: r.newDMs)
             // Dedup per-message against the durable store so a re-fetch of the
             // same events never re-announces (the watermark is the first guard;
             // this is the second, and it survives processes).
@@ -547,6 +564,7 @@ final class DMPollingService {
     private func applyBackgroundResults(_ results: [DMPollResult], priorWatermarks: [String: Int]) async {
         var updatedUnread = unreadCounts
         for r in results {
+            refreshUnknownCourierRelays(in: r.newDMs)
             let hadWatermark = priorWatermarks[r.npub] != nil
             if hadWatermark {
                 // Per-message dedup via the durable store, on top of the
@@ -658,6 +676,8 @@ final class DMPollingService {
                                  detail: "\(npub.prefix(12))… posted approval event=\(dm.rawEventId.prefix(8))…")
 
         let resolve = resolveDisplayName ?? { key in String(key.prefix(16)) + "…" }
+
+        Task { await RelaySettings.shared.ensureRendezvous(challenge.pinnedRelay.absoluteString) }
 
         let approvalRequest = ProofApprovalService.ApprovalRequest(
             signerNpub: npub,

@@ -706,7 +706,7 @@ final class WatchApprovalCenter: ObservableObject {
 
     private func publishRelay() -> URL {
         if let cached = cachedRelays().first { return cached }
-        return URL(string: "wss://relay.primal.net")!
+        return URL(string: RelayRegistry.defaultRelay)!
     }
 
     private func approvePayment(_ item: WatchApprovalItem, token: UUID) async -> Bool {
@@ -924,7 +924,11 @@ final class WatchApprovalCenter: ObservableObject {
     }
 
     private func cachedRelays() -> [URL] {
-        (UserDefaults.standard.stringArray(forKey: Self.relayKey) ?? []).compactMap(URL.init(string:))
+        let cached = (UserDefaults.standard.stringArray(forKey: Self.relayKey) ?? []).compactMap(URL.init(string:))
+        if cached.isEmpty, let fallback = URL(string: RelayRegistry.defaultRelay) {
+            return [fallback]
+        }
+        return cached
     }
 
     private func rememberRelay(_ url: URL) {

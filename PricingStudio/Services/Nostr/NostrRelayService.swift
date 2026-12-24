@@ -1,5 +1,6 @@
 import DPYCAuthKit
 import Foundation
+import PricingStudioCore
 @preconcurrency import Starscream
 
 /// Manages WebSocket connections to Nostr relays for fetching and publishing events.
@@ -15,16 +16,13 @@ final class NostrRelayService: Sendable {
         return strings.compactMap { URL(string: $0) }
     }
 
-    /// Relays a consent drain must query. Watch publishes consent to
-    /// `relay.primal.net` when the cached set is empty, so that relay is
-    /// always included.
+    /// Relays a consent drain must query. Always includes the federation
+    /// fallback primary and the previous Watch fallback (`relay.primal.net`)
+    /// so a wrap published while the cache was empty is not missed.
     static var consentDrainRelays: [URL] {
-        let primal = URL(string: "wss://relay.primal.net")!
-        var urls = defaultRelays
-        if !urls.contains(primal) {
-            urls.append(primal)
-        }
-        return urls
+        RelayRegistry.consentDrainRelays(
+            cached: defaultRelays.map(\.absoluteString)
+        ).compactMap { URL(string: $0) }
     }
 
     let relays: [URL]
@@ -43,10 +41,14 @@ final class NostrRelayService: Sendable {
             return ([], nil)
         }
 
-        // Build relay order: primary first, then remaining relays
+        // Build relay order: primary first, then remaining relays.
+        // A courier rendezvous joins the set even when the cache has not
+        // yet picked it up.
         var orderedRelays = relays
-        if let primary = primaryRelay, let idx = orderedRelays.firstIndex(of: primary) {
-            orderedRelays.remove(at: idx)
+        if let primary = primaryRelay {
+            if let idx = orderedRelays.firstIndex(of: primary) {
+                orderedRelays.remove(at: idx)
+            }
             orderedRelays.insert(primary, at: 0)
         }
 
@@ -66,16 +68,24 @@ final class NostrRelayService: Sendable {
     }
 
     /// Fetch DMs from every configured relay and merge by event id.
-    /// A consent wrap that landed only on `relay.primal.net` must not be
-    /// hidden because another relay answered first with unrelated traffic.
-    func fetchDMsUnion(pubkeyHex: String, since: Int? = nil) async -> [NostrEvent] {
+    /// A consent wrap that landed only on the fallback primary must not
+    /// be hidden because another relay answered first with unrelated
+    /// traffic. `extraRelays` carries a courier rendezvous the cache
+    /// does not yet hold.
+    func fetchDMsUnion(
+        pubkeyHex: String,
+        since: Int? = nil,
+        extraRelays: [URL] = []
+    ) async -> [NostrEvent] {
         guard let request = Self.dmRequest(pubkeyHex: pubkeyHex, since: since) else {
             return []
         }
         var targets = relays
-        let primal = URL(string: "wss://relay.primal.net")!
-        if !targets.contains(primal) {
-            targets.append(primal)
+        for extra in extraRelays where !targets.contains(extra) {
+            targets.insert(extra, at: 0)
+        }
+        for fallback in Self.consentDrainRelays where !targets.contains(fallback) {
+            targets.append(fallback)
         }
         return await withTaskGroup(of: [NostrEvent].self) { group in
             for relay in targets {

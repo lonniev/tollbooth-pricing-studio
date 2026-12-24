@@ -319,6 +319,9 @@ final class ChatViewModel {
 
         // Send to relay in background — message is already visible as pending
         do {
+            if let pinnedRelay {
+                await RelaySettings.shared.ensureRendezvous(pinnedRelay.absoluteString)
+            }
             try await dmService.sendDM(
                 privateKeyHex: privHex,
                 publicKeyHex: identity.publicKeyHex,
