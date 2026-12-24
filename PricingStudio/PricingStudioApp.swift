@@ -69,6 +69,7 @@ struct PricingStudioApp: App {
                 // arrived while Studio was away without waiting on them.
                 Task { await DMPollingService.shared.catchUp(modelContext: AppModelContainer.shared.mainContext) }
                 Task { await WatchifierPhoneRegistrar.registerIfReady() }
+                Task { await RelaySettings.shared.refresh() }
             } else if phase == .background {
                 // NIP-46 signing is foreground only.
                 NostrConnectService.shared.stopListening()
@@ -365,6 +366,7 @@ private final class NotificationDelegate: NSObject, UNUserNotificationCenterDele
                 }
                 let privKeyHex = try NostrKeyService.privateKeyHexFromNsec(nsec)
                 let pubKeyHex = try NostrKeyService.publicKeyHexFromNpub(request.signerNpub)
+                await RelaySettings.shared.ensureRendezvous(request.pinnedRelay.absoluteString)
                 try await NostrDMService().sendDM(
                     privateKeyHex: privKeyHex,
                     publicKeyHex: pubKeyHex,

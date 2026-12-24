@@ -41,7 +41,10 @@ final class WatchifierClientTests: XCTestCase {
         XCTAssertEqual(body["platform"] as? String, "ios")
         XCTAssertEqual(body["environment"] as? String, "sandbox")
         XCTAssertEqual(body["bundleId"] as? String, "com.tollbooth.dpyc.PricingStudio")
-        XCTAssertEqual(body["relays"] as? [String], ["wss://relay.primal.net"])
+        XCTAssertEqual(
+            body["relays"] as? [String],
+            ["wss://relay.primal.net", "wss://relay.tollbooth-dpyc.org"]
+        )
         XCTAssertNil(body["device_token"])
         XCTAssertNil(body["bundle_id"])
     }
@@ -59,7 +62,7 @@ final class WatchifierClientTests: XCTestCase {
         let body = try jsonObject(try XCTUnwrap(transport.requests.first))
         XCTAssertEqual(body["platform"] as? String, "ipados")
         XCTAssertEqual(body["environment"] as? String, "production")
-        XCTAssertEqual(body["relays"] as? [String], ["wss://relay.primal.net"])
+        XCTAssertEqual(body["relays"] as? [String], ["wss://relay.tollbooth-dpyc.org"])
     }
 
     func testUnregisterDeletesTokenAndNIP98Header() async throws {

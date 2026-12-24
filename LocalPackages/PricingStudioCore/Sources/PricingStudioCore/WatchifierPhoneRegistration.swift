@@ -35,7 +35,9 @@ public struct WatchifierPhoneRegisterBody: Equatable, Sendable, Codable {
 /// Builds the iPhone / iPad Watchifier registration payload.
 public enum WatchifierPhoneRegistration: Sendable {
     public static let defaultBundleId = "com.tollbooth.dpyc.PricingStudio"
-    public static let defaultRelay = "wss://relay.primal.net"
+    /// Federation primary used when the configured set is empty or does
+    /// not already include it. Matches ``RelayRegistry/defaultRelay``.
+    public static let defaultRelay = RelayRegistry.defaultRelay
 
     /// DEBUG / development APNs tokens register as `sandbox`. Release is
     /// `production`. Watchifier also accepts `development` and stores sandbox.

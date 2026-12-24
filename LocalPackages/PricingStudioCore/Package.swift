@@ -29,8 +29,10 @@ import PackageDescription
 // issue #161), and Patron detail reload rules so switching sidebar Patrons
 // drops the previous Patron's invoices and NWC rows (PatronDetailReload),
 // and Agentic Pay payment_approval parsing, consent, NIP-47 pay_invoice,
-// consent drain / watermark rules, and iPhone Watchifier registration
-// (PaymentApproval, NWCClient, PaymentConsentInbox, WatchifierPhoneRegistration),
+// consent drain / watermark rules, iPhone Watchifier registration, and
+// DPYC relay-registry cache / Secure Courier rendezvous inclusion
+// (PaymentApproval, NWCClient, PaymentConsentInbox, WatchifierPhoneRegistration,
+// RelayRegistry),
 // and in-memory fleet observability (NodeVitals decoding, lens weighting,
 // vendor-edge filtering, Layer 1 + Layer 2 vendor-edge merge, topology
 // canvas zoom / fit-to-screen, Fleet Telemetry Bar aggregation, and Layer 2

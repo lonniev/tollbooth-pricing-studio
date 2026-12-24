@@ -16,7 +16,10 @@ final class WatchifierPhoneRegistrationTests: XCTestCase {
         XCTAssertEqual(body.platform, "ios")
         XCTAssertEqual(body.environment, "sandbox")
         XCTAssertEqual(body.bundleId, "com.tollbooth.dpyc.PricingStudio")
-        XCTAssertEqual(body.relays, ["wss://relay.primal.net"])
+        XCTAssertEqual(
+            body.relays,
+            ["wss://relay.primal.net", WatchifierPhoneRegistration.defaultRelay]
+        )
 
         let data = try JSONEncoder().encode(body)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -34,17 +37,29 @@ final class WatchifierPhoneRegistrationTests: XCTestCase {
         )
     }
 
-    func testRelaysAlwaysIncludePrimal() {
+    func testRelaysAlwaysIncludeFederationPrimary() {
+        XCTAssertEqual(WatchifierPhoneRegistration.defaultRelay, RelayRegistry.defaultRelay)
+        XCTAssertEqual(
+            WatchifierPhoneRegistration.defaultRelay,
+            "wss://relay.tollbooth-dpyc.org"
+        )
         XCTAssertEqual(
             WatchifierPhoneRegistration.relays(from: []),
-            ["wss://relay.primal.net"]
+            ["wss://relay.tollbooth-dpyc.org"]
         )
         XCTAssertEqual(
             WatchifierPhoneRegistration.relays(from: [
                 URL(string: "wss://relay.damus.io")!,
                 URL(string: "wss://relay.primal.net")!,
             ]),
-            ["wss://relay.damus.io", "wss://relay.primal.net"]
+            ["wss://relay.damus.io", "wss://relay.primal.net", "wss://relay.tollbooth-dpyc.org"]
+        )
+        XCTAssertEqual(
+            WatchifierPhoneRegistration.relays(from: [
+                URL(string: "wss://relay.tollbooth-dpyc.org")!,
+                URL(string: "wss://relay.primal.net")!,
+            ]),
+            ["wss://relay.tollbooth-dpyc.org", "wss://relay.primal.net"]
         )
     }
 }

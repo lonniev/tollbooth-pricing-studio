@@ -1,6 +1,7 @@
 import DPYCAuthKit
 import Foundation
 import OSLog
+import PricingStudioCore
 
 private let logger = Logger(subsystem: "com.tollbooth.dpyc.PricingStudio", category: "NostrDM")
 
@@ -16,9 +17,20 @@ actor NostrDMService {
         self.relay = relay
     }
 
-    /// Drain fetch: every configured relay plus `relay.primal.net`.
+    /// Drain fetch: every configured relay plus the federation fallback
+    /// primary and the previous Watch fallback.
     static func consentDrainService() -> NostrDMService {
         NostrDMService(relay: NostrRelayService(relays: NostrRelayService.consentDrainRelays))
+    }
+
+    /// Drain fetch that also queries a courier rendezvous the cache may
+    /// not yet hold.
+    static func courierDrainService(rendezvous: URL?) -> NostrDMService {
+        var relays = NostrRelayService.consentDrainRelays
+        if let rendezvous, !relays.contains(rendezvous) {
+            relays.insert(rendezvous, at: 0)
+        }
+        return NostrDMService(relay: NostrRelayService(relays: relays))
     }
 
     // MARK: - Fetch & Decrypt Conversations
@@ -28,13 +40,22 @@ actor NostrDMService {
         privateKeyHex: String,
         publicKeyHex: String,
         since: Int? = nil,
-        mergeAllRelays: Bool = false
+        mergeAllRelays: Bool = false,
+        extraRelays: [URL] = []
     ) async -> [String: [DecryptedDM]] {
         let events: [NostrEvent]
         if mergeAllRelays {
-            events = await relay.fetchDMsUnion(pubkeyHex: publicKeyHex, since: since)
+            events = await relay.fetchDMsUnion(
+                pubkeyHex: publicKeyHex,
+                since: since,
+                extraRelays: extraRelays
+            )
         } else {
-            (events, _) = await relay.fetchDMs(pubkeyHex: publicKeyHex, since: since)
+            (events, _) = await relay.fetchDMs(
+                pubkeyHex: publicKeyHex,
+                since: since,
+                primaryRelay: extraRelays.first
+            )
         }
         var dmsByCounterparty: [String: [DecryptedDM]] = [:]
         var decryptedCount = 0

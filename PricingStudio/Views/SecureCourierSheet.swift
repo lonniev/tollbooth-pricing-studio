@@ -633,10 +633,25 @@ struct SecureCourierCard: View {
             entityType: .operator
         )
         guard let privHex = identity.privateKeyHex else { return [] }
-        let grouped = await NostrDMService().fetchConversations(
-            privateKeyHex: privHex,
-            publicKeyHex: identity.publicKeyHex
-        )
+        let storedRelay = CourierChannelResume.load(
+            mailboxNpub: effectiveSender,
+            service: credentialService,
+            endpoint: endpointURL.absoluteString
+        )?.rendezvousRelay ?? ""
+        let relayHint = currentRendezvousRelay.isEmpty ? storedRelay : currentRendezvousRelay
+        if !relayHint.isEmpty {
+            await RelaySettings.shared.ensureRendezvous(relayHint)
+        }
+        let rendezvous = URL(string: relayHint)
+        let grouped = await NostrDMService.courierDrainService(rendezvous: rendezvous)
+            .fetchConversations(
+                privateKeyHex: privHex,
+                publicKeyHex: identity.publicKeyHex,
+                mergeAllRelays: true,
+                extraRelays: RelaySettings.shared.relaysIncludingRendezvous(
+                    relayHint.isEmpty ? nil : relayHint
+                )
+            )
         return grouped.values.flatMap { dms in
             dms.map {
                 CourierChannelResume.InboundMessage(
@@ -652,6 +667,9 @@ struct SecureCourierCard: View {
     private func rememberOpenChannel(nonce: String, relay: String) {
         currentNonce = nonce
         currentRendezvousRelay = relay
+        if !relay.isEmpty {
+            Task { await RelaySettings.shared.ensureRendezvous(relay) }
+        }
         CourierChannelResume.save(
             CourierChannelResume.OpenChannel(
                 nonce: nonce,
