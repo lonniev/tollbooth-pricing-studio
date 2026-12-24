@@ -1,0 +1,1 @@
+- Capture Watch Screenshots builds Pricing Studio Watch on a watchOS Simulator, saves an App Store-ready PNG, and can upload it to App Store Connect so the listing can satisfy the Apple Watch screenshot requirement.

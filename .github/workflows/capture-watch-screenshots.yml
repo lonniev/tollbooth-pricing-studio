@@ -1,0 +1,298 @@
+name: Capture Watch Screenshots
+
+# Capture an App Store-ready Apple Watch screenshot from the watchOS
+# Simulator so the listing can satisfy App Store Connect's
+# STATE_ERROR.SCREENSHOT_REQUIRED.APPLE_WATCH requirement. One modern
+# Watch set is enough; App Store Connect scales it across Watch sizes.
+#
+# The Watch app has no demo or preview launch argument. After launch it
+# shows Checking, Pair this Watch, or All Clear — wait_seconds lets that
+# first screen settle before the PNG is taken.
+#
+# scripts/upload_screenshots.py is display-type-agnostic: it posts
+# --display-type to App Store Connect as screenshotDisplayType. Watch
+# types (APP_WATCH_ULTRA, APP_WATCH_SERIES_10, …) need no script change.
+on:
+  workflow_dispatch:
+    inputs:
+      device_name:
+        description: "Watch simulator name (empty = auto-select Series 10 46mm, Ultra 2 49mm, Series 9 45mm, then any Apple Watch)"
+        required: false
+        default: ""
+      wait_seconds:
+        description: "Seconds to wait after launch before taking the screenshot"
+        required: false
+        default: "6"
+      upload_to_asc:
+        description: "Upload the captured PNG(s) to App Store Connect"
+        required: false
+        type: boolean
+        default: false
+      bundle_id:
+        description: "App Store Connect app bundle id (iOS record that owns the Watch listing)"
+        required: false
+        default: "com.tollbooth.dpyc.PricingStudio"
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: macos-26
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Select Xcode 26
+        run: |
+          XCODE_PATH=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XCODE_PATH" ]; then
+            echo "No Xcode 26.x found, trying latest available"
+            XCODE_PATH=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
+          fi
+          sudo xcode-select -s "$XCODE_PATH"
+          xcodebuild -version
+
+      - name: Pick watchOS Simulator
+        env:
+          DEVICE_NAME: ${{ inputs.device_name }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          requested = (os.environ.get("DEVICE_NAME") or "").strip()
+          raw = subprocess.check_output(
+              ["xcrun", "simctl", "list", "devices", "available", "-j"],
+              text=True,
+          )
+          data = json.loads(raw)
+
+          watches = []
+          for runtime, devices in (data.get("devices") or {}).items():
+              runtime_is_watch = "watchOS" in runtime or "Watch" in runtime
+              for device in devices or []:
+                  if device.get("isAvailable") is False:
+                      continue
+                  name = device.get("name") or ""
+                  udid = device.get("udid") or ""
+                  if not udid:
+                      continue
+                  if runtime_is_watch or "Apple Watch" in name:
+                      watches.append(
+                          {
+                              "name": name,
+                              "udid": udid,
+                              "runtime": runtime,
+                              "state": device.get("state") or "",
+                          }
+                      )
+
+          def normalize(value: str) -> str:
+              return re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
+
+          def runtime_sort_key(runtime: str):
+              match = re.search(r"watchOS[- ](\d+)(?:[-.](\d+))?(?:[-.](\d+))?", runtime)
+              if not match:
+                  return (0, 0, 0, runtime)
+              parts = [int(p) if p else 0 for p in match.groups()]
+              return (*parts, runtime)
+
+          watches.sort(key=lambda d: runtime_sort_key(d["runtime"]), reverse=True)
+
+          print("Available Apple Watch simulators:")
+          if not watches:
+              print("  (none)")
+          for device in watches:
+              print(f"  {device['name']}  {device['udid']}  {device['runtime']}  {device['state']}")
+
+          chosen = None
+          if requested:
+              wanted = normalize(requested)
+              exact = [d for d in watches if d["name"] == requested]
+              folded = [d for d in watches if normalize(d["name"]) == wanted]
+              partial = [d for d in watches if wanted and wanted in normalize(d["name"])]
+              pool = exact or folded or partial
+              if not pool:
+                  print(f"::error::No available Apple Watch simulator matched device_name={requested!r}.")
+                  sys.exit(1)
+              chosen = pool[0]
+          else:
+              preferred = [
+                  ("series 10", "46mm"),
+                  ("ultra 2", "49mm"),
+                  ("series 9", "45mm"),
+              ]
+              for series, size in preferred:
+                  matches = [
+                      d
+                      for d in watches
+                      if series in normalize(d["name"]) and size in normalize(d["name"])
+                  ]
+                  if matches:
+                      chosen = matches[0]
+                      break
+              if chosen is None and watches:
+                  chosen = watches[0]
+
+          if chosen is None:
+              print("::error::No available Apple Watch simulator was found.")
+              sys.exit(1)
+
+          print(f"Selected: {chosen['name']} ({chosen['udid']}) on {chosen['runtime']}")
+          github_env = os.environ.get("GITHUB_ENV")
+          if not github_env:
+              print("::error::GITHUB_ENV is not set.")
+              sys.exit(1)
+          with open(github_env, "a", encoding="utf-8") as env_file:
+              env_file.write(f"UDID={chosen['udid']}\n")
+              env_file.write(f"WATCH_DEVICE_NAME={chosen['name']}\n")
+          PY
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -scheme PricingStudioWatch \
+            -clonedSourcePackagesDirPath $RUNNER_TEMP/spm
+
+      - name: Build Watch Release (watchOS Simulator, no signing)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -scheme PricingStudioWatch \
+            -configuration Release \
+            -destination "id=$UDID" \
+            -clonedSourcePackagesDirPath $RUNNER_TEMP/spm \
+            -derivedDataPath $RUNNER_TEMP/dd \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+
+      - name: Locate Watch app and read bundle identifier
+        run: |
+          set -euo pipefail
+          PRODUCTS="$RUNNER_TEMP/dd/Build/Products/Release-watchsimulator"
+          APP=$(find "$PRODUCTS" -type d -name 'PricingStudioWatch.app' -print)
+          APP=${APP%%$'\n'*}
+          if [ -z "$APP" ] || [ ! -d "$APP" ]; then
+            echo "::error::PricingStudioWatch.app was not produced under $PRODUCTS."
+            find "$RUNNER_TEMP/dd/Build/Products" -type d -name '*.app' -print || true
+            exit 1
+          fi
+          echo "Watch app: $APP"
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP/Info.plist")
+          if [ -z "$BUNDLE_ID" ]; then
+            echo "::error::CFBundleIdentifier is missing from $APP/Info.plist."
+            /usr/libexec/PlistBuddy -c Print "$APP/Info.plist" || true
+            exit 1
+          fi
+          echo "CFBundleIdentifier: $BUNDLE_ID"
+          {
+            echo "WATCH_APP=$APP"
+            echo "WATCH_BUNDLE_ID=$BUNDLE_ID"
+          } >> "$GITHUB_ENV"
+
+      - name: Boot simulator, install, launch, and capture
+        env:
+          WAIT_SECONDS: ${{ inputs.wait_seconds }}
+        run: |
+          set -euo pipefail
+          WAIT_SECONDS=${WAIT_SECONDS:-6}
+          mkdir -p captured
+          # boot is idempotent enough: an already-booted device is fine.
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$WATCH_APP"
+          xcrun simctl launch "$UDID" "$WATCH_BUNDLE_ID"
+          echo "Waiting ${WAIT_SECONDS}s for the Watch face to settle"
+          sleep "$WAIT_SECONDS"
+          xcrun simctl io "$UDID" screenshot --type=png captured/01-watch.png
+          ls -l captured/01-watch.png
+
+      - name: Map screenshot pixels to App Store Connect display type
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+
+          path = "captured/01-watch.png"
+          if not os.path.isfile(path):
+              print(f"::error::Screenshot was not written to {path}.")
+              sys.exit(1)
+
+          def sips_value(key: str) -> int:
+              out = subprocess.check_output(["sips", "-g", key, path], text=True)
+              for line in out.splitlines():
+                  if key in line:
+                      return int(line.split()[-1])
+              raise SystemExit(f"::error::sips did not report {key} for {path}: {out!r}")
+
+          width = sips_value("pixelWidth")
+          height = sips_value("pixelHeight")
+          print(f"Captured {path}: {width}x{height}")
+
+          mapping = {
+              (416, 496): "APP_WATCH_SERIES_10",
+              (410, 502): "APP_WATCH_ULTRA",
+              (422, 514): "APP_WATCH_ULTRA",
+              (396, 484): "APP_WATCH_SERIES_7",
+              (368, 448): "APP_WATCH_SERIES_4",
+              (312, 390): "APP_WATCH_SERIES_3",
+          }
+          display_type = mapping.get((width, height))
+          if display_type is None:
+              print(
+                  f"::error::No App Store Connect Watch display type matches "
+                  f"{width}x{height}. Accepted sizes: "
+                  "416x496 APP_WATCH_SERIES_10, "
+                  "410x502 or 422x514 APP_WATCH_ULTRA, "
+                  "396x484 APP_WATCH_SERIES_7, "
+                  "368x448 APP_WATCH_SERIES_4, "
+                  "312x390 APP_WATCH_SERIES_3."
+              )
+              sys.exit(1)
+
+          print(f"App Store Connect display type: {display_type}")
+          github_env = os.environ["GITHUB_ENV"]
+          with open(github_env, "a", encoding="utf-8") as env_file:
+              env_file.write(f"DISPLAY_TYPE={display_type}\n")
+              env_file.write(f"SCREENSHOT_WIDTH={width}\n")
+              env_file.write(f"SCREENSHOT_HEIGHT={height}\n")
+          PY
+
+      - name: Upload captured screenshots artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: watch-screenshots
+          path: captured/
+          if-no-files-found: warn
+
+      - name: Upload screenshots to App Store Connect
+        if: ${{ inputs.upload_to_asc }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+        run: |
+          set -eo pipefail
+          pip3 install --quiet --break-system-packages pyjwt cryptography \
+            || pip3 install --quiet pyjwt cryptography
+          ASC_PRIVATE_KEY="$(echo "$ASC_PRIVATE_KEY_BASE64" | base64 --decode)"
+          export ASC_PRIVATE_KEY
+          python3 scripts/upload_screenshots.py \
+            --bundle-id "${{ inputs.bundle_id }}" \
+            --dir captured \
+            --display-type "$DISPLAY_TYPE"
+
+      - name: Shut down Watch simulator
+        if: always()
+        run: |
+          if [ -n "${UDID:-}" ]; then
+            xcrun simctl shutdown "$UDID" || true
+          fi
