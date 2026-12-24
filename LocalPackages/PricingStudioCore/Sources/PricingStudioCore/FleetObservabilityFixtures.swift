@@ -261,4 +261,209 @@ public enum FleetObservabilityFixtures {
         }
         return map
     }
+
+    /// Full `vendor_spend_version: 1` payload used by tests, previews, and
+    /// Release / TestFlight canvases. Mixed `ok`, `not_configured`, and one
+    /// isolated vendor error.
+    public static let sampleVendorSpendJSON = """
+    {
+      "success": true,
+      "vendor_spend_version": 1,
+      "fetched_at": "2026-12-24T18:00:00Z",
+      "cached": false,
+      "summary": {
+        "daily_burn_usd": 12.34,
+        "idle_floor_usd": 4.56,
+        "demand_cost_usd": 7.78,
+        "projected_30d_usd": 370.20,
+        "patron_revenue_sats_24h": 15000,
+        "patron_revenue_usd_24h": 14.25,
+        "configured_vendors": 4,
+        "total_vendors": 7
+      },
+      "vendors": {
+        "horizon": {
+          "id": "horizon",
+          "name": "Prefect Horizon",
+          "configured": true,
+          "status": "ok",
+          "error": null,
+          "fetched_at": "2026-12-24T18:00:00Z",
+          "daily_cost_usd": 1.00,
+          "idle_floor_usd": 1.00,
+          "demand_cost_usd": 0.0,
+          "projected_30d_usd": 30.0,
+          "estimated": true,
+          "details": { "monthly_plan_usd": 30.0, "source": "static_plan_price" },
+          "by_operator": {}
+        },
+        "neon": {
+          "id": "neon",
+          "name": "Neon",
+          "configured": true,
+          "status": "ok",
+          "error": null,
+          "fetched_at": "2026-12-24T18:00:00Z",
+          "daily_cost_usd": 3.40,
+          "idle_floor_usd": 1.20,
+          "demand_cost_usd": 2.20,
+          "projected_30d_usd": 102.0,
+          "estimated": true,
+          "details": { "project_count": 2 },
+          "by_operator": { "good-earth": 2.10, "excalibur": 1.30 }
+        },
+        "cloudflare": {
+          "id": "cloudflare",
+          "name": "Cloudflare",
+          "configured": true,
+          "status": "ok",
+          "error": null,
+          "fetched_at": "2026-12-24T18:00:00Z",
+          "daily_cost_usd": 0.42,
+          "idle_floor_usd": 0.17,
+          "demand_cost_usd": 0.25,
+          "projected_30d_usd": 12.60,
+          "estimated": true,
+          "details": {},
+          "by_operator": { "goodearth-web": 0.25 }
+        },
+        "openrouter": {
+          "id": "openrouter",
+          "name": "OpenRouter",
+          "configured": true,
+          "status": "error",
+          "error": "OpenRouter credits read failed: 503",
+          "fetched_at": "2026-12-24T18:00:00Z",
+          "daily_cost_usd": null,
+          "idle_floor_usd": null,
+          "demand_cost_usd": null,
+          "projected_30d_usd": null,
+          "estimated": false,
+          "details": {},
+          "by_operator": {}
+        },
+        "anthropic": {
+          "id": "anthropic",
+          "name": "Anthropic",
+          "configured": false,
+          "status": "not_configured",
+          "error": null,
+          "fetched_at": "2026-12-24T18:00:00Z",
+          "daily_cost_usd": null,
+          "idle_floor_usd": null,
+          "demand_cost_usd": null,
+          "projected_30d_usd": null,
+          "estimated": false,
+          "details": { "hint": "Deliver anthropic_admin_api_key via Secure Courier." },
+          "by_operator": {}
+        },
+        "modal": {
+          "id": "modal",
+          "name": "Modal",
+          "configured": false,
+          "status": "not_configured",
+          "error": null,
+          "fetched_at": "2026-12-24T18:00:00Z",
+          "daily_cost_usd": null,
+          "idle_floor_usd": null,
+          "demand_cost_usd": null,
+          "projected_30d_usd": null,
+          "estimated": false,
+          "details": { "hint": "Deliver modal_token_id and modal_token_secret via Secure Courier." },
+          "by_operator": {}
+        },
+        "btcpay": {
+          "id": "btcpay",
+          "name": "BTCPay Server",
+          "configured": true,
+          "status": "ok",
+          "error": null,
+          "fetched_at": "2026-12-24T18:00:00Z",
+          "daily_cost_usd": 0.0,
+          "idle_floor_usd": 0.0,
+          "demand_cost_usd": 0.0,
+          "projected_30d_usd": 0.0,
+          "estimated": false,
+          "details": {
+            "settled_sats_24h": 15000,
+            "patron_revenue_usd_24h": 14.25
+          },
+          "by_operator": {}
+        }
+      }
+    }
+    """
+
+    public static let notConfiguredVendorSpendJSON = """
+    {
+      "success": true,
+      "vendor_spend_version": 1,
+      "fetched_at": "2026-12-24T18:00:00Z",
+      "cached": true,
+      "summary": {
+        "daily_burn_usd": 0,
+        "idle_floor_usd": 0,
+        "demand_cost_usd": 0,
+        "projected_30d_usd": 0,
+        "patron_revenue_sats_24h": 0,
+        "patron_revenue_usd_24h": null,
+        "configured_vendors": 0,
+        "total_vendors": 7
+      },
+      "vendors": {
+        "horizon": {
+          "id": "horizon",
+          "name": "Prefect Horizon",
+          "configured": false,
+          "status": "not_configured",
+          "details": { "hint": "Set HORIZON_MONTHLY_PLAN_USD." }
+        },
+        "neon": { "id": "neon", "status": "not_configured", "configured": false, "details": { "hint": "Deliver neon_api_key." } },
+        "cloudflare": { "id": "cloudflare", "status": "not_configured" },
+        "openrouter": { "id": "openrouter", "status": "not_configured" },
+        "anthropic": { "id": "anthropic", "status": "not_configured" },
+        "modal": { "id": "modal", "status": "not_configured" },
+        "btcpay": { "id": "btcpay", "status": "not_configured", "details": { "hint": "Deliver BTCPay credentials." } }
+      }
+    }
+    """
+
+    public static let unknownVendorSpendJSON = """
+    {
+      "success": true,
+      "vendor_spend_version": 1,
+      "fetched_at": "2026-12-24T18:00:00Z",
+      "cached": false,
+      "summary": {
+        "daily_burn_usd": 2.5,
+        "idle_floor_usd": 1.0
+      },
+      "vendors": {
+        "horizon": {
+          "id": "horizon",
+          "name": "Prefect Horizon",
+          "configured": true,
+          "status": "ok",
+          "daily_cost_usd": 2.5,
+          "estimated": true
+        },
+        "future-cdn": {
+          "id": "future-cdn",
+          "name": "Future CDN",
+          "configured": true,
+          "status": "ok",
+          "daily_cost_usd": 0.8,
+          "by_operator": { "good-earth": 0.8 }
+        },
+        "broken": "not-an-object"
+      }
+    }
+    """
+
+    /// Sample Layer 2 snapshot. Available in Release so TestFlight can show
+    /// vendor-billed spend before every Authority wheel is on 0.142.0.
+    public static func sampleVendorSpend() -> VendorSpendSnapshot {
+        VendorSpendDecoder.decode(data: Data(sampleVendorSpendJSON.utf8))
+            ?? VendorSpendSnapshot()
+    }
 }

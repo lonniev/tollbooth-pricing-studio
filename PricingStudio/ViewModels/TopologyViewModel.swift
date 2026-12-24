@@ -71,7 +71,12 @@ final class TopologyViewModel {
     /// In-memory vitals keyed by operator npub. Never written to SwiftData.
     private(set) var vitalsByNpub: [String: NodeVitals] = [:]
     private(set) var fleetSnapshot = FleetTelemetry.aggregate([])
+    /// Layer 2 Authority vendor-billed snapshot. Nil until a live read or fixture lands.
+    private(set) var vendorSpend: VendorSpendSnapshot?
+    /// Calm when the Authority wheel predates `network_vendor_spend`.
+    private(set) var vendorSpendUnavailable = false
     private var pollGeneration = 0
+    private var lastOperators: [Operator] = []
 
     func buildTopology(
         authorities: [Authority],
@@ -79,6 +84,7 @@ final class TopologyViewModel {
     ) async {
         isLoading = true
         errorMessage = nil
+        lastOperators = operators
 
         do {
             let entries = try await RegistryService.fetchRegistry()
@@ -107,7 +113,12 @@ final class TopologyViewModel {
         pollGeneration += 1
     }
 
-    func refreshVitals(operators: [Operator], authorities: [Authority]) async {
+    func refreshVitals(
+        operators: [Operator],
+        authorities: [Authority],
+        forceVendorRefresh: Bool = false
+    ) async {
+        lastOperators = operators
         var next = vitalsByNpub
         let mcp = MCPService()
 
@@ -141,6 +152,48 @@ final class TopologyViewModel {
 
         vitalsByNpub = next
         fleetSnapshot = FleetTelemetry.aggregate(Array(next.values))
+        await refreshVendorSpend(
+            authorities: authorities,
+            forceRefresh: forceVendorRefresh
+        )
+    }
+
+    /// Owner-gated Layer 2 read. A missing tool stays calm: Layer 1 telemetry
+    /// continues, and the bar keeps its sats labels.
+    func refreshVendorSpend(authorities: [Authority], forceRefresh: Bool) async {
+        if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
+            vendorSpend = SampleFleetVitals.sampleVendorSpend
+            vendorSpendUnavailable = false
+            return
+        }
+
+        guard let authority = authorities.first(where: { !$0.isPrime && $0.mcpEndpointURL != nil }),
+              let urlStr = authority.mcpEndpointURL,
+              let url = URL(string: urlStr) else {
+            return
+        }
+
+        do {
+            vendorSpend = try await MCPService().callNetworkVendorSpend(
+                authorityURL: url,
+                authorityNpub: authority.npub,
+                forceRefresh: forceRefresh
+            )
+            vendorSpendUnavailable = false
+        } catch let error as MCPError {
+            if case .capabilityUnavailable = error {
+                vendorSpendUnavailable = true
+            }
+            // Keep the last good snapshot. A transient Authority miss is not
+            // a fleet-wide alarm.
+        } catch {
+            // Keep the last good snapshot. A transient Authority miss is not
+            // a fleet-wide alarm.
+        }
+    }
+
+    func forceRefreshVendorSpend(authorities: [Authority]) async {
+        await refreshVendorSpend(authorities: authorities, forceRefresh: true)
     }
 
     private func seedPreviewVitalsIfNeeded(operators: [Operator]) {
@@ -148,15 +201,27 @@ final class TopologyViewModel {
         if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
             vitalsByNpub = SampleFleetVitals.sampleVitalsByNpub(operators: operators)
             fleetSnapshot = FleetTelemetry.aggregate(Array(vitalsByNpub.values))
+            vendorSpend = SampleFleetVitals.sampleVendorSpend
         }
     }
 
     func applyFixtureVitals(_ fixtures: [String: NodeVitals]) {
         vitalsByNpub = fixtures
         fleetSnapshot = FleetTelemetry.aggregate(Array(fixtures.values))
+        vendorSpend = SampleFleetVitals.sampleVendorSpend
     }
 
     var vendorNodes: [TopologyNode] {
+        if let vendorSpend {
+            return vendorSpend.orderedVendors.map { row in
+                TopologyNode(
+                    id: row.topologyId,
+                    displayName: row.name,
+                    tier: .vendor,
+                    children: []
+                )
+            }
+        }
         var seen: [String: TopologyNode] = [:]
         for vitals in vitalsByNpub.values {
             for vendor in vitals.vendors {
@@ -170,6 +235,12 @@ final class TopologyViewModel {
     }
 
     var vendorEdges: [VendorEdge] {
+        if let vendorSpend {
+            return VendorSpend.vendorEdges(
+                snapshot: vendorSpend,
+                operatorIdsBySlug: operatorIdsBySlug
+            )
+        }
         var edges: [VendorEdge] = []
         for (npub, vitals) in vitalsByNpub {
             for vendor in vitals.vendors {
@@ -183,8 +254,45 @@ final class TopologyViewModel {
         return edges
     }
 
+    var operatorIdsBySlug: [String: String] {
+        var map: [String: String] = [:]
+        for op in lastOperators {
+            for slug in VendorSpend.candidateSlugs(
+                slug: vitalsByNpub[op.npub]?.slug,
+                displayName: op.displayName
+            ) {
+                if map[slug] == nil { map[slug] = op.npub }
+            }
+        }
+        for (npub, vitals) in vitalsByNpub {
+            if let slug = vitals.slug {
+                let normalized = VendorSpend.normalizeOperatorSlug(slug)
+                if map[normalized] == nil { map[normalized] = npub }
+            }
+        }
+        return map
+    }
+
+    func vendorSpendRow(forTopologyId id: String) -> VendorSpendRow? {
+        guard let vendorId = VendorSpend.vendorId(fromTopologyId: id) else { return nil }
+        return vendorSpend?.vendor(id: vendorId) ?? vendorSpend?.orderedVendors.first(where: { $0.topologyId == id })
+    }
+
+    func attributedVendorSpend(forOperator npub: String, displayName: String) -> Double {
+        vendorSpend?.attributedDailyUsd(
+            slug: vitalsByNpub[npub]?.slug,
+            displayName: displayName
+        ) ?? 0
+    }
+
     var fleetMaxBurn: Double {
-        vitalsByNpub.values.map(\.burnSatsPerDay).max() ?? 1
+        if vendorSpend != nil {
+            let attributed = lastOperators.map {
+                attributedVendorSpend(forOperator: $0.npub, displayName: $0.displayName)
+            }.max() ?? 0
+            return max(attributed, 1)
+        }
+        return vitalsByNpub.values.map(\.burnSatsPerDay).max() ?? 1
     }
 
     /// Collapse any npub that appears more than once in the forest to its first

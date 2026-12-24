@@ -110,4 +110,6 @@ enum PreviewData {
     static func sampleVitalsByNpub(operators: [Operator]) -> [String: NodeVitals] {
         SampleFleetVitals.sampleVitalsByNpub(operators: operators)
     }
+
+    static let sampleVendorSpend = SampleFleetVitals.sampleVendorSpend
 }

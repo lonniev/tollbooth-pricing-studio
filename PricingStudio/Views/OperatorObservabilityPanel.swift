@@ -9,6 +9,9 @@ struct OperatorObservabilityPanel: View {
     let endpointURL: String?
     let vitals: NodeVitals?
     var stats: OperatorStats? = nil
+    var vendorSpend: VendorSpendSnapshot? = nil
+    var vendorRow: VendorSpendRow? = nil
+    var operatorSlug: String? = nil
     var onOpen: (() -> Void)? = nil
     var onClose: (() -> Void)? = nil
 
@@ -22,11 +25,17 @@ struct OperatorObservabilityPanel: View {
                         columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns),
                         spacing: 10
                     ) {
-                        alivenessCard
-                        demandCard
-                        vendorCard
-                        moneyCard
-                        controlsCard
+                        if vendorRow != nil {
+                            vendorSpendCard
+                            vendorAttributionCard
+                        } else {
+                            alivenessCard
+                            demandCard
+                            vendorCard
+                            vendorBilledCard
+                            moneyCard
+                            controlsCard
+                        }
                     }
                     if let stats {
                         statsSummary(stats)
@@ -91,7 +100,7 @@ struct OperatorObservabilityPanel: View {
     }
 
     private var vendorCard: some View {
-        observabilityCard(title: "Vendor-billed cost") {
+        observabilityCard(title: "Self-sensed vendors") {
             if let vendors = vitals?.vendors, !vendors.isEmpty {
                 ForEach(vendors.prefix(4)) { vendor in
                     if vendor.costSats > 0 {
@@ -110,12 +119,83 @@ struct OperatorObservabilityPanel: View {
         }
     }
 
+    private var vendorBilledCard: some View {
+        observabilityCard(title: "Vendor-billed") {
+            if vendorSpend == nil {
+                Text("No snapshot")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                let rows = vendorSpend?.attributionRows(slug: operatorSlug ?? vitals?.slug, displayName: title) ?? []
+                metricRow("Daily", VendorSpend.formatUSD(rows.reduce(0) { $0 + $1.dailyUsd }))
+                if rows.isEmpty {
+                    Text("No attribution")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(rows.prefix(4)) { row in
+                        metricRow(row.vendorName, VendorSpend.formatUSD(row.dailyUsd))
+                    }
+                }
+            }
+        }
+    }
+
+    private var vendorSpendCard: some View {
+        observabilityCard(title: vendorRow?.name ?? "Vendor") {
+            if let row = vendorRow {
+                metricRow("Status", vendorStatusLabel(row))
+                if row.isOK {
+                    metricRow("Daily", usdOrDash(row.dailyCostUsd) + (row.estimated ? " ~est" : ""))
+                    metricRow("Idle", usdOrDash(row.idleFloorUsd))
+                    metricRow("Demand", usdOrDash(row.demandCostUsd))
+                    metricRow("30d", usdOrDash(row.projected30dUsd))
+                } else if row.isError {
+                    Text(row.error ?? "Error")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .lineLimit(3)
+                } else if let hint = row.details.hint, !hint.isEmpty {
+                    Text(hint)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(4)
+                } else {
+                    Text("Not configured")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var vendorAttributionCard: some View {
+        observabilityCard(title: "By operator") {
+            if let row = vendorRow, !row.byOperator.isEmpty {
+                ForEach(row.byOperator.keys.sorted(), id: \.self) { slug in
+                    metricRow(slug, VendorSpend.formatUSD(row.byOperator[slug] ?? 0))
+                }
+            } else {
+                Text(vendorRow?.isOK == true ? "No split" : "—")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private var moneyCard: some View {
         observabilityCard(title: "Money & margin") {
             metricRow("Burn/d", FleetTelemetry.formatSats(vitals?.burnSatsPerDay ?? 0))
             metricRow("Idle", FleetTelemetry.formatSats(vitals?.idleFloorSatsPerDay ?? 0))
             metricRow("Patron", FleetTelemetry.formatSats(vitals?.patronRevenueSatsPerDay ?? 0))
             metricRow("Margin", FleetTelemetry.formatSats(vitals?.netMarginSatsPerDay ?? 0))
+            if vendorSpend != nil {
+                let billed = vendorSpend?.attributedDailyUsd(
+                    slug: operatorSlug ?? vitals?.slug,
+                    displayName: title
+                ) ?? 0
+                metricRow("Billed", VendorSpend.formatUSD(billed))
+            }
         }
     }
 
@@ -191,12 +271,29 @@ struct OperatorObservabilityPanel: View {
         if value >= 10_000 { return String(format: "%.1fk", Double(value) / 1000) }
         return "\(value)"
     }
+
+    private func usdOrDash(_ value: Double?) -> String {
+        guard let value else { return "—" }
+        return VendorSpend.formatUSD(value)
+    }
+
+    private func vendorStatusLabel(_ row: VendorSpendRow) -> String {
+        if row.isError { return "Error" }
+        if row.isNotConfigured { return "Setup" }
+        if row.isOK { return row.estimated ? "OK ~est" : "OK" }
+        return row.status
+    }
 }
 
 struct FleetTelemetryBar: View {
     let snapshot: FleetTelemetrySnapshot
+    var vendorSpend: VendorSpendSnapshot? = nil
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var barWidth: CGFloat = 0
+
+    private var display: FleetSpendDisplay {
+        VendorSpend.barDisplay(layer1: snapshot, layer2: vendorSpend)
+    }
 
     /// iPad / desktop spread the seven metrics on one row. Narrower widths wrap.
     private static let spreadBreakpoint: CGFloat = 720
@@ -239,36 +336,36 @@ struct FleetTelemetryBar: View {
             FleetTelemetryMetric(
                 id: "burn",
                 label: "Burn/d",
-                value: FleetTelemetry.formatSats(snapshot.burnSatsPerDay),
+                value: display.burnText,
                 tint: .primary,
                 labelSymbol: "flame"
             ),
             FleetTelemetryMetric(
                 id: "idle",
                 label: "Idle",
-                value: FleetTelemetry.formatSats(snapshot.idleFloorSatsPerDay),
+                value: display.idleText,
                 tint: .primary,
                 labelSymbol: "moon.zzz",
-                idleShare: snapshot.burnSatsPerDay > 0 ? snapshot.idleShareOfBurn : nil
+                idleShare: display.idleShare
             ),
             FleetTelemetryMetric(
                 id: "projection",
                 label: "30d",
-                value: FleetTelemetry.formatSats(snapshot.projected30DaySats),
+                value: display.projectionText,
                 tint: .primary,
                 labelSymbol: "calendar"
             ),
             FleetTelemetryMetric(
                 id: "patron",
                 label: "Patron",
-                value: FleetTelemetry.formatSats(snapshot.patronRevenueSatsPerDay),
+                value: display.patronText,
                 tint: .primary,
                 labelSymbol: "person.2"
             ),
             FleetTelemetryMetric(
                 id: "margin",
                 label: "Margin",
-                value: FleetTelemetry.formatSats(snapshot.netMarginSatsPerDay),
+                value: display.marginText,
                 tint: marginTint,
                 valueAccessory: .symbol(marginSymbol, marginTint)
             ),
@@ -295,7 +392,7 @@ struct FleetTelemetryBar: View {
     }
 
     private var marginTint: Color {
-        switch snapshot.marginHealth {
+        switch display.marginHealth {
         case .positive: return .green
         case .negative: return .red
         case .flat: return .secondary
@@ -303,7 +400,7 @@ struct FleetTelemetryBar: View {
     }
 
     private var marginSymbol: String {
-        switch snapshot.marginHealth {
+        switch display.marginHealth {
         case .positive: return "arrow.up.right"
         case .negative: return "arrow.down.right"
         case .flat: return "minus"
