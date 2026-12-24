@@ -1,1 +1,0 @@
-- Pricing Studio pages through every Agentic Pay `removed_ids` page, using `removed_limit` and `removed_offset`, and deletes each matching Keychain entry. A frontend removal past the first page is no longer missed. Connection strings stay off the wire and out of the log.

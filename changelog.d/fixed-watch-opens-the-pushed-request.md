@@ -1,3 +1,0 @@
-- Tapping a Watchifier alert opens that request. The face says it is checking until the first refresh finishes, so All Clear appears only after a completed check found nothing waiting.
-- The Watch sends one Watchifier call at a time, leaves a short gap between identities in a pass, and does not register a token it already registered for that identity in the last day.
-- A TestFlight upload that prints UPLOAD SUCCEEDED, or a redundant upload of the same build number, still publishes the Watch build catalog.

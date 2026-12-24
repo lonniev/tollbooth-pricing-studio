@@ -1,1 +1,0 @@
-- The Patron detail page shows one compact header: avatar, name, nsec Keychain status, created time, and npub with the NIP-05 address when present. Nostr Wallet Connect lives on its own "Nostr NWCs" tab beside Account, Invoices, and Messages.

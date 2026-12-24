@@ -1,1 +1,0 @@
-- The Watch restarts from the Grant Proxy title. Restart clears the face, the queue, and remembered decisions, cancels in-flight Watchifier calls, reloads keys, and asks again only when the traffic guard allows it. All Clear shows the running version, build, and commit. When TestFlight has a newer build, the face says to open TestFlight on the iPhone.

@@ -1,1 +1,0 @@
-- The Watch header says "Tollbooth DPYC..." while checking, pairing, opening a request, and on All Clear. A loaded npub-proof request is still titled "Grant Proxy?", and a loaded `payment_approval` request is still titled "Approve Payment?". Face errors that used to name Grant Proxy now name Tollbooth DPYC.

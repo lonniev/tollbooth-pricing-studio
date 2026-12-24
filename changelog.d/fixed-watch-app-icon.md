@@ -1,1 +1,0 @@
-- The Apple Watch app ships the Pricing Studio icon. App Store Connect was rejecting the TestFlight archive because the Watch target had no AppIcon asset catalog, so its built Info.plist never received `CFBundleIconName` or `CFBundleIconFiles`.

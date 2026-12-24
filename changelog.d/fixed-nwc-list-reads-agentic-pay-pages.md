@@ -1,1 +1,0 @@
-- Pricing Studio reads Agentic Pay's NWC list from `rows`, including every page when the patron has more entries than one page holds. A rename or removal on the Agentic Pay site is applied even when the returned id differs only by case. Connection strings stay off the wire and out of the log.
