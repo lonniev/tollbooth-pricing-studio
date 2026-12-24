@@ -1,0 +1,1 @@
+- The Fleet Telemetry Bar hugs a compact row on iPad and desktop, wraps to two rows on narrower widths, center-aligns every metric, and uses restrained Sense, Margin, Alerts, and Idle glyphs without leftover bars or stretched dividers.

@@ -198,28 +198,39 @@ struct FleetTelemetryBar: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var barWidth: CGFloat = 0
 
+    /// iPad / desktop spread the seven metrics on one row. Narrower widths wrap.
+    private static let spreadBreakpoint: CGFloat = 720
+
     private var layoutWidth: CGFloat {
         if barWidth > 0 { return barWidth }
         return sizeClass == .compact ? 390 : 1024
     }
 
+    private var usesSpreadRow: Bool { layoutWidth >= Self.spreadBreakpoint }
+
     var body: some View {
         Group {
-            if layoutWidth >= 720 {
+            if usesSpreadRow {
                 spreadRow
-            } else if layoutWidth >= 480 {
-                splitGrid
             } else {
-                compactStrip
+                wrappedGrid
             }
         }
+        .padding(.horizontal, usesSpreadRow ? 6 : 10)
         .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
         .background(.bar)
-        .background(
+        // Measure width in the background so this bar keeps its intrinsic
+        // height inside the topology VStack. iOS 17 cannot use onGeometryChange.
+        .background {
             GeometryReader { geo in
-                Color.clear.preference(key: FleetTelemetryBarWidthKey.self, value: geo.size.width)
+                Color.clear.preference(
+                    key: FleetTelemetryBarWidthKey.self,
+                    value: geo.size.width
+                )
             }
-        )
+        }
         .onPreferenceChange(FleetTelemetryBarWidthKey.self) { barWidth = $0 }
     }
 
@@ -230,62 +241,55 @@ struct FleetTelemetryBar: View {
                 label: "Burn/d",
                 value: FleetTelemetry.formatSats(snapshot.burnSatsPerDay),
                 tint: .primary,
-                glyphTint: .secondary,
-                glyph: .symbol("flame")
+                labelSymbol: "flame"
             ),
             FleetTelemetryMetric(
                 id: "idle",
                 label: "Idle",
                 value: FleetTelemetry.formatSats(snapshot.idleFloorSatsPerDay),
                 tint: .primary,
-                glyphTint: .secondary,
-                glyph: .symbol("moon.zzz"),
-                microBar: snapshot.idleFloorSatsPerDay > 0 ? snapshot.idleShareOfBurn : nil,
-                microBarTint: .secondary
+                labelSymbol: "moon.zzz",
+                idleShare: snapshot.burnSatsPerDay > 0 ? snapshot.idleShareOfBurn : nil
             ),
             FleetTelemetryMetric(
                 id: "projection",
                 label: "30d",
                 value: FleetTelemetry.formatSats(snapshot.projected30DaySats),
                 tint: .primary,
-                glyphTint: .secondary,
-                glyph: .symbol("calendar")
+                labelSymbol: "calendar"
             ),
             FleetTelemetryMetric(
                 id: "patron",
                 label: "Patron",
                 value: FleetTelemetry.formatSats(snapshot.patronRevenueSatsPerDay),
                 tint: .primary,
-                glyphTint: .secondary,
-                glyph: .symbol("person.2")
+                labelSymbol: "person.2"
             ),
             FleetTelemetryMetric(
                 id: "margin",
                 label: "Margin",
                 value: FleetTelemetry.formatSats(snapshot.netMarginSatsPerDay),
                 tint: marginTint,
-                glyphTint: marginTint,
-                glyph: .symbol(marginSymbol),
-                microBar: marginBarFill,
-                microBarTint: marginTint
+                valueAccessory: .symbol(marginSymbol, marginTint)
             ),
             FleetTelemetryMetric(
                 id: "alerts",
                 label: "Alerts",
                 value: "\(snapshot.alertCount)",
-                tint: snapshot.alertCount > 0 ? .orange : .secondary,
-                glyphTint: snapshot.alertCount > 0 ? .orange : .secondary,
-                glyph: snapshot.alertCount > 0
-                    ? .symbol("exclamationmark.triangle.fill")
-                    : .symbol("checkmark.circle")
+                tint: snapshot.alertCount > 0 ? .orange : .primary,
+                valueAccessory: snapshot.alertCount > 0
+                    ? .symbol("exclamationmark.triangle.fill", .orange)
+                    : .symbol("checkmark.circle.fill", Color.green.opacity(0.75))
             ),
             FleetTelemetryMetric(
                 id: "sense",
                 label: "Sense",
                 value: snapshot.coverageLabel,
                 tint: snapshot.selfSensingCount > 0 ? .primary : .secondary,
-                glyphTint: snapshot.selfSensingCount > 0 ? .green : .secondary,
-                glyph: .ring(snapshot.coverageRatio, active: snapshot.selfSensingCount > 0)
+                valueAccessory: .ring(
+                    snapshot.coverageRatio,
+                    active: snapshot.selfSensingCount > 0
+                )
             ),
         ]
     }
@@ -306,145 +310,122 @@ struct FleetTelemetryBar: View {
         }
     }
 
-    /// Fill the margin micro-bar from |margin| / max(|margin|, burn, revenue).
-    private var marginBarFill: Double {
-        let scale = max(
-            abs(snapshot.netMarginSatsPerDay),
-            snapshot.burnSatsPerDay,
-            snapshot.patronRevenueSatsPerDay
-        )
-        return FleetTelemetry.unitRatio(
-            numerator: abs(snapshot.netMarginSatsPerDay),
-            denominator: scale
-        )
-    }
-
     private var spreadRow: some View {
-        HStack(spacing: 0) {
+        HStack(alignment: .center, spacing: 0) {
             ForEach(Array(metrics.enumerated()), id: \.element.id) { index, metric in
-                tile(metric, expands: true, chrome: .plain)
+                tile(metric)
                 if index < metrics.count - 1 {
                     hairline
                 }
             }
         }
-        .padding(.horizontal, 4)
     }
 
-    private var splitGrid: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                ForEach(Array(metrics.prefix(4))) { metric in
-                    tile(metric, expands: true, chrome: .pill)
-                }
-            }
-            HStack(spacing: 6) {
-                ForEach(Array(metrics.suffix(3))) { metric in
-                    tile(metric, expands: true, chrome: .pill)
-                }
-            }
-        }
-        .padding(.horizontal, 10)
-    }
-
-    private var compactStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(metrics) { metric in
-                    tile(metric, expands: false, chrome: .pill)
-                        .frame(width: 108)
-                }
-            }
-            .padding(.horizontal, 12)
+    private var wrappedGrid: some View {
+        VStack(spacing: 8) {
+            metricRow(Array(metrics.prefix(4)))
+            metricRow(Array(metrics.suffix(3)))
         }
     }
 
+    private func metricRow(_ row: [FleetTelemetryMetric]) -> some View {
+        HStack(alignment: .center, spacing: 0) {
+            ForEach(Array(row.enumerated()), id: \.element.id) { index, metric in
+                tile(metric)
+                if index < row.count - 1 {
+                    hairline
+                }
+            }
+        }
+    }
+
+    /// Hairlines stay inside the compact cell; an unbounded Rectangle would
+    /// stretch the topology VStack and steal the graph canvas.
     private var hairline: some View {
         Rectangle()
-            .fill(Color.primary.opacity(0.08))
-            .frame(width: 1)
-            .padding(.vertical, 8)
+            .fill(Color.primary.opacity(0.10))
+            .frame(width: 1, height: 32)
+            .accessibilityHidden(true)
     }
 
-    private func tile(_ metric: FleetTelemetryMetric, expands: Bool, chrome: FleetTelemetryTileChrome) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                glyphView(metric.glyph, tint: metric.glyphTint)
+    private func tile(_ metric: FleetTelemetryMetric) -> some View {
+        VStack(spacing: 3) {
+            HStack(spacing: 3) {
+                if let symbol = metric.labelSymbol {
+                    Image(systemName: symbol)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
                 Text(metric.label)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                Spacer(minLength: 0)
             }
-            Text(metric.value)
-                .font(.subheadline.monospacedDigit().weight(.semibold))
-                .foregroundStyle(metric.tint)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-            if let fill = metric.microBar {
-                microBar(fill: fill, tint: metric.microBarTint)
-            } else {
-                Color.clear.frame(height: 3)
+            HStack(alignment: .center, spacing: 5) {
+                valueAccessory(metric.valueAccessory)
+                Text(metric.value)
+                    .font(.callout.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(metric.tint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
-        }
-        .padding(.horizontal, chrome == .plain ? 12 : 10)
-        .padding(.vertical, 6)
-        .frame(maxWidth: expands ? .infinity : nil, alignment: .leading)
-        .background {
-            if chrome == .pill {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color(.secondarySystemBackground))
+            if let share = metric.idleShare {
+                idleShareBar(share)
             }
         }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(metric.label) \(metric.value)")
     }
 
     @ViewBuilder
-    private func glyphView(_ glyph: FleetTelemetryGlyph, tint: Color) -> some View {
-        switch glyph {
-        case .symbol(let name):
+    private func valueAccessory(_ accessory: FleetTelemetryValueAccessory?) -> some View {
+        switch accessory {
+        case .none:
+            EmptyView()
+        case .symbol(let name, let tint):
             Image(systemName: name)
-                .font(.caption2.weight(.semibold))
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(tint)
-                .frame(width: 14, height: 14)
                 .accessibilityHidden(true)
         case .ring(let ratio, let active):
-            ZStack {
-                Circle()
-                    .stroke(Color.secondary.opacity(0.28), lineWidth: 2)
-                Circle()
-                    .trim(from: 0, to: active ? max(ratio, 0.04) : 0)
-                    .stroke(
-                        active ? Color.green : Color.secondary.opacity(0.35),
-                        style: StrokeStyle(lineWidth: 2, lineCap: .round)
-                    )
-                    .rotationEffect(.degrees(-90))
-            }
-            .frame(width: 18, height: 18)
-            .accessibilityHidden(true)
+            senseRing(ratio: ratio, active: active)
         }
     }
 
-    private func microBar(fill: Double, tint: Color) -> some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.secondary.opacity(0.18))
-                Capsule()
-                    .fill(tint.opacity(0.85))
-                    .frame(width: fill <= 0 ? 0 : max(2, geo.size.width * min(1, fill)))
-            }
+    private func senseRing(ratio: Double, active: Bool) -> some View {
+        ZStack {
+            Circle()
+                .stroke(Color.secondary.opacity(0.28), lineWidth: 2.5)
+            Circle()
+                .trim(from: 0, to: active ? min(1, max(0, ratio)) : 0)
+                .stroke(
+                    active ? Color.green : Color.secondary.opacity(0.35),
+                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
         }
-        .frame(height: 3)
+        .frame(width: 16, height: 16)
         .accessibilityHidden(true)
     }
-}
 
-private enum FleetTelemetryTileChrome {
-    case plain
-    case pill
+    private func idleShareBar(_ fill: Double) -> some View {
+        let clamped = min(1, max(0, fill))
+        return Capsule()
+            .fill(Color.secondary.opacity(0.18))
+            .frame(width: 36, height: 3)
+            .overlay(alignment: .leading) {
+                Capsule()
+                    .fill(Color.secondary.opacity(0.7))
+                    .frame(width: clamped <= 0 ? 0 : max(2, 36 * clamped), height: 3)
+            }
+            .accessibilityHidden(true)
+    }
 }
 
 private struct FleetTelemetryMetric: Identifiable {
@@ -452,14 +433,13 @@ private struct FleetTelemetryMetric: Identifiable {
     let label: String
     let value: String
     let tint: Color
-    let glyphTint: Color
-    let glyph: FleetTelemetryGlyph
-    var microBar: Double? = nil
-    var microBarTint: Color = .secondary
+    var labelSymbol: String? = nil
+    var valueAccessory: FleetTelemetryValueAccessory? = nil
+    var idleShare: Double? = nil
 }
 
-private enum FleetTelemetryGlyph {
-    case symbol(String)
+private enum FleetTelemetryValueAccessory {
+    case symbol(String, Color)
     case ring(Double, active: Bool)
 }
 
