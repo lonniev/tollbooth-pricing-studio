@@ -1,0 +1,1 @@
+- Release archives compile the fleet sample-vitals path. Example telemetry lived in Preview Content, which Xcode strips from Release, so TestFlight failed with `PreviewData` missing. Sample vitals now live in a regular app source, and PR CI builds Release as well as Debug.
