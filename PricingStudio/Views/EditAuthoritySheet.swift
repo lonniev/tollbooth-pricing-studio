@@ -17,12 +17,17 @@ struct EditAuthoritySheet: View {
     /// The relays' profile does not yet claim the saved NIP-05, so Save
     /// enables to publish it.
     @State private var profileStale = false
+    /// The NIP-05 the relay last held for this authority, so a Save that drops
+    /// or renames it frees the old `@tollbooth-dpyc.org` name.
+    @State private var baseNip05: String?
+    @State private var nip05Save = Nip05SaveState()
 
     init(viewModel: AuthorityCollectionViewModel, authority: Authority) {
         self.viewModel = viewModel
         self.authority = authority
         self._displayName = State(initialValue: authority.displayName)
         self._nip05 = State(initialValue: authority.nip05 ?? "")
+        self._baseNip05 = State(initialValue: authority.nip05)
     }
 
     private var hasChanges: Bool {
@@ -36,6 +41,7 @@ struct EditAuthoritySheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                SaveProblemSection(problem: nip05Save.problem)
                 Section {
                     Text(authority.npub)
                         .font(.callout)
@@ -121,23 +127,12 @@ struct EditAuthoritySheet: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let trimmedNip05 = nip05.trimmingCharacters(in: .whitespacesAndNewlines)
-                        authority.nip05 = trimmedNip05.isEmpty ? nil : trimmedNip05
-                        if trimmedName != authority.displayName {
-                            viewModel.updateAuthority(authority, displayName: trimmedName, context: modelContext)
-                        }
-                        let trimmedNsec = nsec.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmedNsec.isEmpty {
-                            try? KeychainService.saveNsec(trimmedNsec, forNpub: authority.npub)
-                        }
-                        NostrProfileService.publishNip05InBackground(
-                            npub: authority.npub, nip05: authority.nip05, displayName: authority.displayName
-                        )
-                        dismiss()
+                    if nip05Save.saving {
+                        ProgressView()
+                    } else {
+                        Button("Save") { save() }
+                            .disabled(!hasChanges && nip05Save.problem == nil)
                     }
-                    .disabled(!hasChanges)
                 }
             }
             .task {
@@ -147,6 +142,25 @@ struct EditAuthoritySheet: View {
                         .matches(npub: authority.npub, nip05: authority.nip05, displayName: authority.displayName)
                 }
             }
+        }
+    }
+
+    private func save() {
+        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedNip05 = nip05.trimmingCharacters(in: .whitespacesAndNewlines)
+        authority.nip05 = trimmedNip05.isEmpty ? nil : trimmedNip05
+        if trimmedName != authority.displayName {
+            viewModel.updateAuthority(authority, displayName: trimmedName, context: modelContext)
+        }
+        let trimmedNsec = nsec.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedNsec.isEmpty {
+            try? KeychainService.saveNsec(trimmedNsec, forNpub: authority.npub)
+        }
+        nip05Save.run(
+            npub: authority.npub, previousNip05: baseNip05, nip05: authority.nip05,
+            displayName: authority.displayName, context: modelContext
+        ) {
+            dismiss()
         }
     }
 }

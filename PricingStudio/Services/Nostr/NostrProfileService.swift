@@ -1,5 +1,7 @@
 import DPYCAuthKit
 import Foundation
+import PricingStudioCore
+import SwiftData
 
 // MARK: - kind-0 Profile (NIP-01)
 
@@ -121,12 +123,76 @@ struct NostrProfileService {
         _ = try await publish(npub: npub, metadata: meta)
     }
 
-    /// Fire-and-forget form of `publishNip05` for a sheet's Save.
-    static func publishNip05InBackground(npub: String, nip05: String?, displayName: String) {
-        Task.detached(priority: .utility) {
-            try? await NostrProfileService().publishNip05(
-                npub: npub, nip05: nip05, displayName: displayName
+    /// A Save's NIP-05: hold an `@tollbooth-dpyc.org` name in tollbooth-relay's
+    /// `nostr.json` (or free the one `previousNip05` held), then publish the
+    /// kind-0 claiming it. Throws why it fell short, so the sheet can say so;
+    /// the kind-0 is not published while the relay refuses the name, so a
+    /// profile never claims a name `nostr.json` does not verify.
+    func saveNip05(
+        npub: String,
+        previousNpub: String? = nil,
+        previousNip05: String?,
+        nip05: String?,
+        displayName: String,
+        vouchers: [String]
+    ) async throws {
+        try await Self.registerNip05(
+            npub: npub, previousNpub: previousNpub,
+            previousNip05: previousNip05, nip05: nip05, vouchers: vouchers
+        )
+        try await publishNip05(npub: npub, nip05: nip05, displayName: displayName)
+    }
+
+    /// Register, rename or clear `npub`'s `@tollbooth-dpyc.org` name with
+    /// NIP-86 `setnip05`. Names on other domains are left alone. When the
+    /// key was rotated (`previousNpub`), the old pubkey's name is freed first
+    /// so the new one can take it. Signers are `npub`'s own key, then each
+    /// voucher's: an identity the relay does not trust yet (a new one) is
+    /// vouched for by one it does.
+    static func registerNip05(
+        npub: String,
+        previousNpub: String? = nil,
+        previousNip05: String?,
+        nip05: String?,
+        vouchers: [String],
+        registrar: TollboothNip05Registrar = TollboothNip05Registrar()
+    ) async throws {
+        if let previousNpub, previousNpub != npub,
+           let local = TollboothNip05.localPart(of: previousNip05) {
+            _ = try await registrar.apply(
+                .clear(local: local),
+                pubkeyHex: try NostrKeyService.publicKeyHexFromNpub(previousNpub),
+                signers: signers(for: previousNpub, vouchers: vouchers)
             )
         }
+        let change = TollboothNip05.change(from: previousNip05, to: nip05)
+        guard change != .none else { return }
+        _ = try await registrar.apply(
+            change,
+            pubkeyHex: try NostrKeyService.publicKeyHexFromNpub(npub),
+            signers: signers(for: npub, vouchers: vouchers)
+        )
+    }
+
+    /// NIP-98 signers for `npub` from the Keychain, in `Nip86Signer.candidateNpubs` order.
+    static func signers(for npub: String, vouchers: [String]) -> [Nip86Signer] {
+        Nip86Signer.candidateNpubs(for: npub, vouchers: vouchers).compactMap { candidate in
+            guard let nsec = KeychainService.loadNsec(forNpub: candidate),
+                  let privateKeyHex = try? NostrKeyService.privateKeyHexFromNsec(nsec),
+                  let publicKeyHex = try? NostrKeyService.publicKeyHexFromNpub(candidate)
+            else { return nil }
+            return Nip86Signer(privateKeyHex: privateKeyHex, publicKeyHex: publicKeyHex)
+        }
+    }
+
+    /// The identities whose keys may vouch for a new name: Authorities (Prime
+    /// first), then Operators, then Patrons. Only those with a Keychain nsec sign.
+    @MainActor
+    static func voucherNpubs(in context: ModelContext) -> [String] {
+        let authorities = ((try? context.fetch(FetchDescriptor<Authority>())) ?? [])
+            .sorted { $0.isPrime && !$1.isPrime }
+        let operators = (try? context.fetch(FetchDescriptor<Operator>())) ?? []
+        let patrons = (try? context.fetch(FetchDescriptor<Patron>())) ?? []
+        return authorities.map(\.npub) + operators.map(\.npub) + patrons.map(\.npub)
     }
 }

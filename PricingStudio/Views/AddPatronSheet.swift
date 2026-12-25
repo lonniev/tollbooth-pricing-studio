@@ -15,6 +15,9 @@ struct AddPatronSheet: View {
     @State private var keyError: String?
     @State private var generatedKeys = false
     @State private var copiedNsec = false
+    /// Set once Add saved the patron, so a retry only re-runs the NIP-05 sync.
+    @State private var added = false
+    @State private var nip05Save = Nip05SaveState()
 
     private var isValid: Bool {
         !displayName.isEmpty && derivedNpub != nil
@@ -23,6 +26,7 @@ struct AddPatronSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                SaveProblemSection(problem: nip05Save.problem)
                 Section {
                     Button {
                         generateNewKeys()
@@ -137,22 +141,12 @@ struct AddPatronSheet: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") {
-                        guard let npub = derivedNpub else { return }
-                        let trimmedNip05 = nip05.trimmingCharacters(in: .whitespacesAndNewlines)
-                        viewModel.addPatron(
-                            npub: npub,
-                            displayName: displayName.trimmingCharacters(in: .whitespacesAndNewlines),
-                            nsec: nsec.trimmingCharacters(in: .whitespacesAndNewlines),
-                            context: modelContext
-                        )
-                        if !trimmedNip05.isEmpty {
-                            viewModel.selectedPatron?.nip05 = trimmedNip05
-                            try? modelContext.save()
-                        }
-                        dismiss()
+                    if nip05Save.saving {
+                        ProgressView()
+                    } else {
+                        Button(added ? "Retry" : "Add") { add() }
+                            .disabled(!isValid)
                     }
-                    .disabled(!isValid)
                 }
             }
             .onChange(of: nsec) { _, newValue in
@@ -160,6 +154,40 @@ struct AddPatronSheet: View {
                     deriveNpub(from: newValue)
                 }
             }
+        }
+    }
+
+    /// Save the patron, then register its NIP-05 and publish the kind-0 that
+    /// claims it, signed by the patron's own nsec.
+    private func add() {
+        guard let npub = derivedNpub else { return }
+        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedNip05 = nip05.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !added {
+            viewModel.addPatron(
+                npub: npub,
+                displayName: trimmedName,
+                nsec: nsec.trimmingCharacters(in: .whitespacesAndNewlines),
+                context: modelContext
+            )
+            // A duplicate npub is refused (the collection shows why); nothing was added.
+            guard !viewModel.showingDuplicateAlert, viewModel.selectedPatron?.npub == npub else {
+                dismiss()
+                return
+            }
+            added = true
+        }
+        viewModel.selectedPatron?.nip05 = trimmedNip05.isEmpty ? nil : trimmedNip05
+        try? modelContext.save()
+        guard !trimmedNip05.isEmpty else {
+            dismiss()
+            return
+        }
+        nip05Save.run(
+            npub: npub, previousNip05: nil, nip05: trimmedNip05,
+            displayName: trimmedName, context: modelContext
+        ) {
+            dismiss()
         }
     }
 
