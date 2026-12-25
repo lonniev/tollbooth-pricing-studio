@@ -70,7 +70,7 @@ actor MCPService {
     /// `success: false`, throws `MCPError.toolCallFailed(<error message>)`
     /// and logs the failure to the traffic stream so the user sees it.
     /// Non-JSON payloads pass through unchanged.
-    private func throwIfSoftError(text: String, label: String) async throws {
+    func throwIfSoftError(text: String, label: String) async throws {
         guard let data = text.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return  // Not JSON — nothing to inspect.
@@ -2556,7 +2556,7 @@ actor MCPService {
     /// return joined text. Used by all single-tool MCP calls so the
     /// retrieval path is unified — no caller has its own connect or
     /// resolve logic.
-    private func _connectAndCall(
+    func _connectAndCall(
         endpointURL: URL,
         toolName: String,
         arguments: [String: Value],
