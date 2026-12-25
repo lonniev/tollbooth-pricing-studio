@@ -355,6 +355,88 @@ final class NWCDirectorySyncTests: XCTestCase {
         XCTAssertFalse(encoded.contains(NWCFixtures.clientSecret))
     }
 
+    // MARK: - lud16 (Lightning address for zaps)
+
+    private func rows(_ json: String) throws -> [[String: Any]] {
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        return try XCTUnwrap(object["entries"] as? [[String: Any]])
+    }
+
+    func testSyncPayloadIncludesLud16WhenPresent() throws {
+        let json = try NWCDirectoryPayload.syncJSON(
+            patronNpub: patron,
+            entries: [NWCDirectoryEntry(id: "a", name: "Alby", lud16: "me@coinos.io")]
+        )
+        let row = try XCTUnwrap(rows(json).first)
+        XCTAssertEqual(Set(row.keys), ["id", "name", "lud16"])
+        XCTAssertEqual(row["lud16"] as? String, "me@coinos.io")
+    }
+
+    func testSyncPayloadOmitsLud16WhenAbsentOrInvalid() throws {
+        let json = try NWCDirectoryPayload.syncJSON(
+            patronNpub: patron,
+            entries: [
+                NWCDirectoryEntry(id: "a", name: "None"),
+                NWCDirectoryEntry(id: "b", name: "Blank", lud16: "   "),
+                NWCDirectoryEntry(id: "c", name: "Bad", lud16: "not-an-address"),
+            ]
+        )
+        XCTAssertFalse(json.contains("lud16"))
+        for row in try rows(json) {
+            XCTAssertEqual(Set(row.keys), ["id", "name"])
+        }
+    }
+
+    func testSyncPayloadNormalizesLud16() throws {
+        let json = try NWCDirectoryPayload.syncJSON(
+            patronNpub: patron,
+            entries: [
+                NWCDirectoryEntry(id: "a", name: "Trim", lud16: "  Me@CoinOS.io "),
+                NWCDirectoryEntry(id: "b", name: "Prefix", lud16: "lightning:You@GetAlby.com"),
+            ]
+        )
+        let byId = Dictionary(uniqueKeysWithValues: try rows(json).map { ($0["id"] as? String ?? "", $0) })
+        XCTAssertEqual(byId["a"]?["lud16"] as? String, "me@coinos.io")
+        XCTAssertEqual(byId["b"]?["lud16"] as? String, "you@getalby.com")
+    }
+
+    func testLud16IsReadFromTheStoredConnectionURIWithoutTheSecret() throws {
+        let base = try NWCFixtures.uri()
+        XCTAssertEqual(
+            NWCDirectoryPayload.lud16(fromConnectionURI: base + "&lud16=Wallet%40GetAlby.com"),
+            "wallet@getalby.com"
+        )
+        XCTAssertNil(NWCDirectoryPayload.lud16(fromConnectionURI: base))
+        XCTAssertNil(NWCDirectoryPayload.lud16(fromConnectionURI: base + "&lud16=garbage"))
+        XCTAssertNil(NWCDirectoryPayload.lud16(fromConnectionURI: nil))
+        XCTAssertNil(NWCDirectoryPayload.lud16(fromConnectionURI: "not a uri"))
+    }
+
+    func testUploadCarriesEachConnectionsLud16AndNeverTheURI() async throws {
+        let store = InMemoryNWCStore()
+        let base = try NWCFixtures.uri()
+        try store.save(
+            entry: NWCEntry(id: "one", patronNpub: patron, name: "One"),
+            connectionURI: base + "&lud16=one@coinos.io"
+        )
+        try store.save(
+            entry: NWCEntry(id: "two", patronNpub: patron, name: "Two"),
+            connectionURI: base
+        )
+        let client = FakeNWCDirectoryClient(snapshot: NWCDirectorySnapshot(entries: []))
+        let sync = NWCDirectorySync(store: store, client: client, pending: pendingStore())
+
+        _ = await sync.syncAfterLocalChange(patronNpub: patron)
+        let sent = client.synced.last ?? []
+        let byId = Dictionary(uniqueKeysWithValues: sent.map { ($0.id, $0) })
+        XCTAssertEqual(byId["one"]?.lud16, "one@coinos.io")
+        XCTAssertNil(byId["two"]?.lud16)
+        let encoded = try NWCDirectoryPayload.syncJSON(patronNpub: patron, entries: sent)
+        XCTAssertTrue(encoded.contains("\"lud16\":\"one@coinos.io\""))
+        XCTAssertFalse(encoded.contains("nostr+walletconnect"))
+        XCTAssertFalse(encoded.contains(NWCFixtures.clientSecret))
+    }
+
     private func pendingStore() -> NWCDirectoryPendingStore {
         let suite = "NWCDirectorySyncTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

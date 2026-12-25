@@ -2945,10 +2945,15 @@ extension MCPService {
         let encoded = try NWCDirectoryPayload.syncJSON(patronNpub: patronNpub, entries: entries)
         try NWCDirectoryPayload.rejectConnectionMaterial(encoded)
         let rows: [Value] = entries.map { entry in
-            .object([
+            var row: [String: Value] = [
                 "id": .string(entry.id),
                 "name": .string(entry.name),
-            ])
+            ]
+            // Only the public Lightning address travels; never the URI or secret.
+            if let lud16 = NWCDirectoryPayload.normalizedLud16(entry.lud16) {
+                row["lud16"] = .string(lud16)
+            }
+            return .object(row)
         }
         let names = entries.map(\.name).joined(separator: ", ")
         return try await callNWCDirectoryTool(
