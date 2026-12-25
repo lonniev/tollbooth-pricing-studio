@@ -94,6 +94,11 @@ actor NostrDMService {
     /// only counts as successful if that exact relay accepted the event —
     /// the courier's listener drains only its rendezvous relay, so a reply
     /// that lands anywhere else is invisible to it.
+    ///
+    /// Returns which protocol(s) actually landed. A pinned send reports the
+    /// legs the pin accepted, so the chat badge matches what the listener
+    /// can drain (`nip17` when the pin opens kind 1059 and restricts kind 4).
+    @discardableResult
     func sendDM(
         privateKeyHex: String,
         publicKeyHex: String,
@@ -101,11 +106,13 @@ actor NostrDMService {
         message: String,
         pinnedRelay: URL? = nil,
         extraTags: [[String]] = []
-    ) async throws {
+    ) async throws -> DMSendResult {
         var nip17OK = false
         var nip04OK = false
         var pinnedOK = false
         var errors: [String] = []
+        var nip17Results: [DMProtocolDetermination.RelayAccept] = []
+        var nip04Results: [DMProtocolDetermination.RelayAccept] = []
         // Ids of events that reached at least one relay. A pinned-relay miss
         // is a PARTIAL success — these events are live and will echo back —
         // so the caller needs them to mark the echo rather than mistake it
@@ -115,6 +122,10 @@ actor NostrDMService {
         func pinnedAccepted(_ results: [(URL, Bool, String)]) -> Bool {
             guard let pinned = pinnedRelay else { return true }
             return results.contains { $0.0 == pinned && $0.1 }
+        }
+
+        func accepts(from results: [(URL, Bool, String)]) -> [DMProtocolDetermination.RelayAccept] {
+            results.map { DMProtocolDetermination.RelayAccept(relay: $0.0, accepted: $0.1) }
         }
 
         // NIP-17 gift wrap (kind 1059 → 13 → 14)
@@ -127,6 +138,7 @@ actor NostrDMService {
                 extraTags: extraTags
             )
             let results = await relay.publish(wrapEvent, primaryRelay: pinnedRelay)
+            nip17Results = accepts(from: results)
             let accepted = results.filter { $0.1 }.count
             nip17OK = accepted > 0
             if nip17OK { publishedIds.append(wrapEvent.id) }
@@ -148,6 +160,7 @@ actor NostrDMService {
                 recipientPubKeyHex: recipientPubkeyHex
             )
             let results = await relay.publish(dmEvent, primaryRelay: pinnedRelay)
+            nip04Results = accepts(from: results)
             let accepted = results.filter { $0.1 }.count
             nip04OK = accepted > 0
             if nip04OK { publishedIds.append(dmEvent.id) }
@@ -161,6 +174,11 @@ actor NostrDMService {
         }
 
         let senderNpub = try? NostrKeyService.npubFromHex(publicKeyHex)
+        let protocols = DMProtocolDetermination.delivered(
+            nip17Results: nip17Results,
+            nip04Results: nip04Results,
+            pinnedRelay: pinnedRelay
+        )
 
         if !nip17OK && !nip04OK {
             await MainActor.run {
@@ -174,7 +192,7 @@ actor NostrDMService {
             await MainActor.run {
                 TrafficLogger.shared.log(.error, label: "DM Pin Missed", detail: "\(pinned.absoluteString): \(detail)", npub: senderNpub)
             }
-            throw DMError.pinnedRelayFailed(pinned.absoluteString, detail, publishedIds)
+            throw DMError.pinnedRelayFailed(pinned.absoluteString, detail, publishedIds, protocols)
         }
 
         await MainActor.run {
@@ -182,6 +200,7 @@ actor NostrDMService {
             TrafficLogger.shared.log(.outbound, label: "DM Sent", detail: "\(publicKeyHex.prefix(8))\u{2192}\(recipientPubkeyHex.prefix(8)) NIP-17: \(nip17OK ? "OK" : "fail"), NIP-04: \(nip04OK ? "OK" : "fail")\(pinNote)", npub: senderNpub)
         }
         logger.info("Sent DM (NIP-17: \(nip17OK), NIP-04: \(nip04OK))")
+        return DMSendResult(protocols: protocols, publishedIds: publishedIds)
     }
 
     // MARK: - Request Deletion (NIP-09)
@@ -226,12 +245,13 @@ enum DMError: LocalizedError {
     case allSendsFailed(String)
     /// The event reached other relays but NOT the pinned rendezvous. A partial
     /// success: the associated ids are live on the network and will echo back.
-    case pinnedRelayFailed(String, String, [String])
+    /// `protocols` names the legs that landed on those other relays.
+    case pinnedRelayFailed(String, String, [String], DMSendProtocols)
 
     var errorDescription: String? {
         switch self {
         case .allSendsFailed(let detail): return "All relay sends failed: \(detail)"
-        case .pinnedRelayFailed(let relay, let detail, _):
+        case .pinnedRelayFailed(let relay, let detail, _, _):
             return "The courier is listening on \(relay), but the reply could not be published there: \(detail). Retry — the reply must land on that exact relay to be seen."
         }
     }

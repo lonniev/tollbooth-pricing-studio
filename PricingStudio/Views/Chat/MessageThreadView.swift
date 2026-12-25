@@ -91,6 +91,7 @@ struct MessageThreadView: View {
                                 fontSize: chatVM.messageFontSize,
                                 isSelected: selectedMessageIds.contains(dm.id),
                                 isPending: chatVM.pendingMessageIds.contains(dm.id),
+                                protocolLabel: chatVM.protocolBadgeLabel(for: dm, in: conversation),
                                 missedRendezvous: chatVM.pinMissedEventIds.contains(dm.id),
                                 knownOperators: knownOperators,
                                 onSendCourierReply: { recipientHex, answered in

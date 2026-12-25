@@ -37,6 +37,11 @@ final class ChatViewModel {
     /// by real event id as well as by the optimistic id they started with.
     private(set) var pinMissedEventIds: Set<String> = []
 
+    /// Protocols that actually landed for an outgoing send, keyed by the
+    /// bubble's current event id. Optimistic rows have no entry until
+    /// `sendDM` returns, so the pending badge stays blank.
+    private(set) var deliveredProtocolsByMessageId: [String: DMSendProtocols] = [:]
+
     var isLoading: Bool {
         if case .loading = state { return true }
         return false
@@ -95,6 +100,7 @@ final class ChatViewModel {
         if let idx = cached.firstIndex(where: { $0.counterpartyPubkeyHex == counterpartyHex }) {
             let result = cached[idx].absorb(dm, pendingIds: pending)
             if let id = result.replacedPendingId { replacedPending.insert(id) }
+            transferSendMetadata(from: result.replacedMessageId, to: dm.rawEventId)
             if result.appended, !dm.isFromMe { Haptics.messageReceived() }
         } else {
             cached.insert(
@@ -115,6 +121,7 @@ final class ChatViewModel {
             if let idx = conversations.firstIndex(where: { $0.counterpartyPubkeyHex == counterpartyHex }) {
                 let result = conversations[idx].absorb(dm, pendingIds: pending)
                 if let id = result.replacedPendingId { replacedPending.insert(id) }
+                transferSendMetadata(from: result.replacedMessageId, to: dm.rawEventId)
             } else {
                 conversations.insert(
                     DMConversation(counterpartyPubkeyHex: counterpartyHex, messages: [dm]),
@@ -124,6 +131,43 @@ final class ChatViewModel {
             state = .loaded
         }
         pendingMessageIds.subtract(replacedPending)
+    }
+
+    /// Carry a send's delivered-protocol badge (and a pin-miss mark) from
+    /// the optimistic id onto the relay echo that replaced it.
+    private func transferSendMetadata(from oldId: String?, to newId: String) {
+        guard let oldId, oldId != newId else { return }
+        if let protocols = deliveredProtocolsByMessageId.removeValue(forKey: oldId) {
+            deliveredProtocolsByMessageId[newId] = protocols
+        }
+        if pinMissedEventIds.contains(oldId) {
+            pinMissedEventIds.insert(newId)
+        }
+    }
+
+    /// Short protocol badge for a bubble. Pending outgoing rows stay blank
+    /// so a send in flight never claims `nip04` before the relays answer.
+    func protocolBadgeLabel(for dm: DecryptedDM, in conversation: DMConversation) -> String? {
+        if let delivered = deliveredProtocolsByMessageId[dm.rawEventId] {
+            return delivered.badgeLabel
+        }
+        // Local optimistic ids are UUIDs; relay event ids are 64-char hex.
+        // Hide the protocol until sendDM records what actually landed.
+        if dm.isFromMe, UUID(uuidString: dm.rawEventId) != nil {
+            return nil
+        }
+        if pendingMessageIds.contains(dm.rawEventId), dm.isFromMe {
+            return nil
+        }
+        let siblings = conversation.messages.compactMap { other -> Bool? in
+            guard other.rawEventId != dm.rawEventId else { return nil }
+            guard DMConversation.isCopy(other, of: dm) else { return nil }
+            return other.encryption == .nip44
+        }
+        return DMProtocolDetermination.badgeLabel(
+            displayedIsNIP17: dm.encryption == .nip44,
+            siblingIsNIP17: siblings
+        )
     }
 
     // MARK: - Merge Conversations
@@ -158,6 +202,9 @@ final class ChatViewModel {
         currentIdentity = identity
         conversations = []
         selectedConversationId = nil
+        deliveredProtocolsByMessageId = [:]
+        pendingMessageIds = []
+        pinMissedEventIds = []
 
         guard let identity, identity.hasNsec else {
             state = .idle
@@ -296,6 +343,8 @@ final class ChatViewModel {
 
         // Show optimistic message immediately — before the relay round-trip
         let optimisticId = UUID().uuidString
+        // Placeholder cipher only — the bubble hides the protocol badge
+        // while this id is pending, then shows what sendDM actually delivered.
         let dm = DecryptedDM(
             rawEventId: optimisticId,
             senderPubkeyHex: identity.publicKeyHex,
@@ -322,13 +371,19 @@ final class ChatViewModel {
             if let pinnedRelay {
                 await RelaySettings.shared.ensureRendezvous(pinnedRelay.absoluteString)
             }
-            try await dmService.sendDM(
+            let sendResult = try await dmService.sendDM(
                 privateKeyHex: privHex,
                 publicKeyHex: identity.publicKeyHex,
                 recipientPubkeyHex: counterpartyPubkeyHex,
                 message: content,
                 pinnedRelay: pinnedRelay,
                 extraTags: replyTags
+            )
+            rememberDeliveredProtocols(
+                sendResult.protocols,
+                optimisticId: optimisticId,
+                content: content,
+                counterpartyPubkeyHex: counterpartyPubkeyHex
             )
             // Relay accepted — clear pending state and update cache immediately
             pendingMessageIds.remove(optimisticId)
@@ -341,27 +396,67 @@ final class ChatViewModel {
             }
             // Signal poll watchers so UI refreshes without waiting for next cycle
             DMPollingService.shared.notifyUpdate()
-        } catch DMError.pinnedRelayFailed(let relay, let detail, let publishedIds) {
+        } catch DMError.pinnedRelayFailed(let relay, let detail, let publishedIds, let protocols) {
             // A PARTIAL success, not a failure: the event reached other relays
             // and is live on the network. Deleting the row here was wrong twice
             // over — it erases a message that demonstrably exists, and the
             // relay echo then re-adds it moments later as a clean delivery,
             // rendering green "reply sent" for a reply the courier will never
             // see. Keep it, and mark it so the UI can tell the truth.
+            rememberDeliveredProtocols(
+                protocols,
+                optimisticId: optimisticId,
+                content: content,
+                counterpartyPubkeyHex: counterpartyPubkeyHex
+            )
             pendingMessageIds.remove(optimisticId)
             pinMissedEventIds.insert(optimisticId)
             for id in publishedIds { pinMissedEventIds.insert(id) }
-            sendError = DMError.pinnedRelayFailed(relay, detail, publishedIds).localizedDescription
+            sendError = DMError.pinnedRelayFailed(relay, detail, publishedIds, protocols).localizedDescription
             logger.error("Reply missed the pinned rendezvous \(relay): \(detail)")
         } catch {
             // Send failed outright — nothing reached any relay, so there is no
             // event to echo back. Removing the optimistic row is correct here.
             pendingMessageIds.remove(optimisticId)
+            deliveredProtocolsByMessageId.removeValue(forKey: optimisticId)
             if let idx = conversations.firstIndex(where: { $0.counterpartyPubkeyHex == counterpartyPubkeyHex }) {
                 conversations[idx].messages.removeAll { $0.rawEventId == optimisticId }
             }
             sendError = error.localizedDescription
             logger.error("Send failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Record what the relays accepted, including on a relay echo that
+    /// already replaced the optimistic row while the send was in flight.
+    private func rememberDeliveredProtocols(
+        _ protocols: DMSendProtocols,
+        optimisticId: String,
+        content: String,
+        counterpartyPubkeyHex: String
+    ) {
+        deliveredProtocolsByMessageId[optimisticId] = protocols
+        guard let idx = conversations.firstIndex(where: { $0.counterpartyPubkeyHex == counterpartyPubkeyHex })
+        else { return }
+        let anchor = conversations[idx].messages.first(where: { $0.rawEventId == optimisticId })?.createdAt ?? Date()
+        for msgIdx in conversations[idx].messages.indices {
+            let existing = conversations[idx].messages[msgIdx]
+            guard existing.isFromMe, existing.content == content else { continue }
+            guard abs(existing.createdAt.timeIntervalSince(anchor)) < 120 else { continue }
+            deliveredProtocolsByMessageId[existing.rawEventId] = protocols
+            if existing.rawEventId == optimisticId {
+                conversations[idx].messages[msgIdx] = DecryptedDM(
+                    rawEventId: existing.rawEventId,
+                    senderPubkeyHex: existing.senderPubkeyHex,
+                    recipientPubkeyHex: existing.recipientPubkeyHex,
+                    content: existing.content,
+                    createdAt: existing.createdAt,
+                    encryption: protocols.nip17 ? .nip44 : .nip04,
+                    isFromMe: existing.isFromMe,
+                    tags: existing.tags,
+                    messageId: existing.messageId
+                )
+            }
         }
     }
 
