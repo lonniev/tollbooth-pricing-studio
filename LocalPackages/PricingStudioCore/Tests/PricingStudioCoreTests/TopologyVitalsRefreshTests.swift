@@ -152,6 +152,76 @@ final class TopologyVitalsRefreshTests: XCTestCase {
         XCTAssertEqual(survey.fleetSnapshot.selfSensingCount, 0)
     }
 
+    func testAutomaticSurveyHonorsVendorSpendCache() async {
+        let snapshot = FleetObservabilityFixtures.sampleVendorSpend()
+        let fetcher = ScriptedTopologyFetcher(vitals: [:], vendorSpend: snapshot)
+        let survey = TopologyVitalsSurvey()
+        let target = TopologyVendorSpendTarget(
+            authorityNpub: "npub1authority",
+            authorityURL: URL(string: "https://authority.example/mcp")!
+        )
+
+        await survey.refresh(
+            probes: [],
+            vendorSpendTarget: target,
+            forceVendorRefresh: AuthorityReadRefresh.forceRefresh(for: .automatic),
+            fetcher: fetcher
+        )
+
+        let recorded = await fetcher.recordedForceRefresh
+        XCTAssertEqual(survey.vendorSpend, snapshot)
+        XCTAssertEqual(recorded, [false])
+    }
+
+    func testManualSurveyForceRefreshesVendorSpend() async {
+        let snapshot = FleetObservabilityFixtures.sampleVendorSpend()
+        let fetcher = ScriptedTopologyFetcher(vitals: [:], vendorSpend: snapshot)
+        let survey = TopologyVitalsSurvey()
+        let target = TopologyVendorSpendTarget(
+            authorityNpub: "npub1authority",
+            authorityURL: URL(string: "https://authority.example/mcp")!
+        )
+
+        await survey.refresh(
+            probes: [],
+            vendorSpendTarget: target,
+            forceVendorRefresh: AuthorityReadRefresh.forceRefresh(for: .manual),
+            fetcher: fetcher
+        )
+
+        let recorded = await fetcher.recordedForceRefresh
+        XCTAssertEqual(recorded, [true])
+    }
+
+    func testStandaloneVendorSpendRefreshHonorsForceFlag() async {
+        let snapshot = FleetObservabilityFixtures.sampleVendorSpend()
+        let fetcher = ScriptedTopologyFetcher(vitals: [:], vendorSpend: snapshot)
+        let survey = TopologyVitalsSurvey()
+        let target = TopologyVendorSpendTarget(
+            authorityNpub: "npub1authority",
+            authorityURL: URL(string: "https://authority.example/mcp")!
+        )
+
+        await survey.refreshVendorSpend(
+            target: target,
+            forceRefresh: AuthorityReadRefresh.forceRefresh(for: .automatic),
+            fetcher: fetcher
+        )
+        await survey.refreshVendorSpend(
+            target: target,
+            forceRefresh: AuthorityReadRefresh.forceRefresh(for: .manual),
+            fetcher: fetcher
+        )
+        await survey.refreshVendorSpend(
+            target: target,
+            forceRefresh: AuthorityReadRefresh.forceRefresh(for: .credentialsChanged),
+            fetcher: fetcher
+        )
+
+        let recorded = await fetcher.recordedForceRefresh
+        XCTAssertEqual(recorded, [false, true, true])
+    }
+
     func testOperatorWithoutEndpointIsUnsensedImmediately() async {
         let survey = TopologyVitalsSurvey()
         let fetcher = ScriptedTopologyFetcher(vitals: [:])
@@ -193,6 +263,7 @@ private actor ScriptedTopologyFetcher: TopologyVitalsFetching {
     private var waiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     private var holdObservers: [String: [CheckedContinuation<Void, Never>]] = [:]
     private var released: Set<String> = []
+    private(set) var recordedForceRefresh: [Bool] = []
 
     init(
         vitals: [String: NodeVitals],
@@ -231,6 +302,7 @@ private actor ScriptedTopologyFetcher: TopologyVitalsFetching {
         authorityNpub: String,
         forceRefresh: Bool
     ) async throws -> VendorSpendSnapshot {
+        recordedForceRefresh.append(forceRefresh)
         guard let vendorSpend else { throw ScriptedFetchError.missing }
         return vendorSpend
     }

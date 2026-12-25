@@ -35,6 +35,14 @@ struct NetworkTopologyView: View {
             await topologyVM.buildTopology(authorities: authorities, operators: operators)
             await topologyVM.pollVitals(operators: operators, authorities: authorities)
         }
+        .onReceive(NotificationCenter.default.publisher(for: AuthorityReadInvalidation.notification)) { _ in
+            Task {
+                await topologyVM.refreshAfterCredentialsChanged(
+                    operators: operators,
+                    authorities: authorities
+                )
+            }
+        }
         .onDisappear {
             topologyVM.stopPolling()
         }
@@ -118,27 +126,29 @@ struct NetworkTopologyView: View {
     }
 
     private var vendorSpendRefreshControl: some View {
-        Menu {
-            Button("Refresh") {
-                Task {
-                    await topologyVM.refreshVendorSpend(
-                        authorities: authorities,
-                        forceRefresh: false
-                    )
-                }
-            }
-            Button("Force refresh") {
-                Task {
-                    await topologyVM.forceRefreshVendorSpend(authorities: authorities)
-                }
+        Button {
+            Task {
+                await topologyVM.refreshFromUser(
+                    operators: operators,
+                    authorities: authorities
+                )
             }
         } label: {
-            Image(systemName: "arrow.clockwise")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 28, height: 28)
+            Group {
+                if topologyVM.isRefreshing {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 28, height: 28)
         }
-        .accessibilityLabel("Refresh vendor spend")
+        .buttonStyle(.plain)
+        .disabled(topologyVM.isRefreshing)
+        .accessibilityLabel("Refresh")
     }
 
     private var lensPicker: some View {

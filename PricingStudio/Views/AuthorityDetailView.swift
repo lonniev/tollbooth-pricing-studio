@@ -566,7 +566,7 @@ struct AuthorityDetailView: View {
                     onRequestCourier: onRequestCourier,
                     onFinished: {
                         credentialFieldAction = nil
-                        Task { await loadAuthorityOnboardingStatus() }
+                        AuthorityReadInvalidation.shared.noteCredentialsChanged()
                     }
                 )
             }
@@ -669,6 +669,7 @@ struct AuthorityDetailView: View {
                 endpointURL: endpointURL, service: svc, npub: authority.npub
             )
             forgetState = .done("Credentials forgotten. Re-deliver via Secure Courier.")
+            AuthorityReadInvalidation.shared.noteCredentialsChanged()
             await loadAuthorityOnboardingStatus()
         } catch {
             forgetState = .error(error.localizedDescription)
@@ -934,6 +935,7 @@ struct AuthorityDetailView: View {
                     }
                     .buttonStyle(.borderless)
                     .controlSize(.small)
+                    .accessibilityLabel("Refresh")
                 }
             }
 
@@ -978,6 +980,14 @@ struct AuthorityDetailView: View {
             persistenceHealthProblem = nil
             if isLinked, authority.mcpEndpointURL != nil {
                 await loadPersistenceHealth()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AuthorityReadInvalidation.notification)) { _ in
+            Task {
+                await loadAuthorityOnboardingStatus()
+                if isLinked, authority.mcpEndpointURL != nil {
+                    await loadPersistenceHealth()
+                }
             }
         }
     }

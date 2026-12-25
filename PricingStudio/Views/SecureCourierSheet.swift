@@ -51,6 +51,9 @@ struct SecureCourierCard: View {
     var senderName: String = ""  // display name for senderNpub, when set
     var mode: OperatorSecretRotation.Mode = .deliver
     var onOpenMessages: (() -> Void)?  // optional: switch to Messages tab
+    /// Fired once when the wheel reports the secrets were stored, so
+    /// Authority panes can skip hourly caches and show the new vault.
+    var onReceived: (() -> Void)?
     var onDismiss: () -> Void
 
     /// The npub to use for auth and as the DM sender identity. Also the mailbox
@@ -781,6 +784,7 @@ struct SecureCourierCard: View {
                             endpoint: endpointURL.absoluteString
                         )
                         phase = .received(msg)
+                        onReceived?()
                         return
                     }
                     // Soft "not found yet" — keep polling.
@@ -793,6 +797,7 @@ struct SecureCourierCard: View {
                         endpoint: endpointURL.absoluteString
                     )
                     phase = .received(result)
+                    onReceived?()
                     return
                 }
             } catch {
