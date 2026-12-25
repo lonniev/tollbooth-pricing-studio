@@ -1,14 +1,20 @@
 import Foundation
 
-/// One NWC entry as Agentic Pay stores it: an id and a name. The connection
-/// string never leaves the Keychain.
+/// One NWC entry as Agentic Pay stores it: an id and a name, plus the wallet's
+/// public Lightning address (`lud16`) when its connection string carries one.
+/// The connection string and its secret never leave the Keychain.
 public struct NWCDirectoryEntry: Equatable, Sendable, Codable {
     public var id: String
     public var name: String
+    /// Normalized Lightning address for receiving zaps, or nil when the
+    /// connection has none. nil is left out of the sync upload, so an address
+    /// the patron set on Agentic Pay is kept.
+    public var lud16: String?
 
-    public init(id: String, name: String) {
+    public init(id: String, name: String, lud16: String? = nil) {
         self.id = id
         self.name = name
+        self.lud16 = lud16
     }
 }
 
@@ -86,16 +92,66 @@ public enum NWCDirectoryPayload {
             .sorted { $0.id < $1.id }
     }
 
+    /// Entries for a sync upload, each carrying the `lud16` read from that
+    /// connection's stored URI when it is a valid Lightning address. Only the
+    /// address is taken; the URI and its secret stay on the device.
+    public static func entries(
+        from local: [NWCEntry],
+        connectionURI: (NWCEntry) -> String?
+    ) -> [NWCDirectoryEntry] {
+        local.map { entry in
+            NWCDirectoryEntry(
+                id: entry.id,
+                name: entry.name,
+                lud16: lud16(fromConnectionURI: connectionURI(entry))
+            )
+        }
+        .sorted { $0.id < $1.id }
+    }
+
+    /// The `lud16` of a stored NWC connection string, normalized, or nil when
+    /// the URI is missing, unreadable, has no `lud16`, or has a malformed one.
+    public static func lud16(fromConnectionURI uri: String?) -> String? {
+        guard let uri, let parsed = try? NWCConnectionURIParser.parse(uri) else { return nil }
+        return normalizedLud16(parsed.lud16)
+    }
+
+    /// A Lightning address trimmed and lowercased, or nil when blank or not
+    /// `user@domain`. A leading `lightning:` is dropped. Matches what Agentic
+    /// Pay accepts, so a synced address is never refused there.
+    public static func normalizedLud16(_ value: String?) -> String? {
+        guard var text = value?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        if text.lowercased().hasPrefix("lightning:") {
+            text = String(text.dropFirst("lightning:".count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !text.isEmpty else { return nil }
+        text = text.lowercased()
+        guard text.count <= 320,
+              text.range(of: lud16Pattern, options: .regularExpression) != nil else { return nil }
+        return text
+    }
+
+    static let lud16Pattern =
+        "^[a-z0-9._+-]{1,64}@[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\\.[a-z]{2,63}$"
+
     public static func listArguments(patronNpub: String) -> [String: String] {
         ["npub": patronNpub]
     }
 
     /// JSON object for `agentic_pay_sync_nwc_entries`. Keys are only `npub`
-    /// and `entries`; each entry is only `id` and `name`.
+    /// and `entries`; each entry is `id` and `name`, plus `lud16` when the
+    /// connection has a valid Lightning address.
     public static func syncJSON(patronNpub: String, entries: [NWCDirectoryEntry]) throws -> String {
         let payload: [String: Any] = [
             "npub": patronNpub,
-            "entries": entries.map { ["id": $0.id, "name": $0.name] },
+            "entries": entries.map { entry -> [String: String] in
+                var row = ["id": entry.id, "name": entry.name]
+                if let lud16 = normalizedLud16(entry.lud16) {
+                    row["lud16"] = lud16
+                }
+                return row
+            },
         ]
         let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         let text = String(data: data, encoding: .utf8) ?? ""
@@ -477,7 +533,10 @@ public struct NWCDirectorySync: Sendable {
     private func upload(patronNpub: String) async -> NWCDirectorySyncOutcome {
         do {
             let local = try store.list(patronNpub: patronNpub)
-            let payload = NWCDirectoryPayload.entries(from: local)
+            let store = self.store
+            let payload = NWCDirectoryPayload.entries(from: local) { entry in
+                (try? store.record(patronNpub: patronNpub, entryId: entry.id))?.connectionURI
+            }
             let encoded = try NWCDirectoryPayload.syncJSON(patronNpub: patronNpub, entries: payload)
             try NWCDirectoryPayload.rejectConnectionMaterial(encoded)
             try await client.sync(patronNpub: patronNpub, entries: payload)
