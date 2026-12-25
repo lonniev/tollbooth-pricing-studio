@@ -12,6 +12,9 @@ struct MessageBubble: View {
     let fontSize: CGFloat
     let isSelected: Bool
     var isPending: Bool = false
+    /// Protocol badge (`nip17`, `nip04`, `nip17 + nip04`). Nil hides the
+    /// protocol text — used while an outgoing send is still in flight.
+    var protocolLabel: String? = nil
     /// The event reached relays but not the pinned courier rendezvous, so the
     /// courier will never drain it. Delivered to the network is not delivered
     /// to the recipient, and the row must not imply otherwise.
@@ -54,11 +57,15 @@ struct MessageBubble: View {
                     Text(dm.isFromMe ? "\u{1F464}\u{2192}" : "\u{2190}\u{1F916}")
                         .font(.caption2)
 
-                    // Encryption badge
+                    // Protocol badge — never a guessed nip04 while sending
                     Image(systemName: "lock.fill")
                         .font(.caption2)
-                    Text(dm.encryption.rawValue)
-                        .font(.caption2)
+                    if let protocolLabel {
+                        Text(protocolLabel)
+                            .font(.caption2)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
 
                     Text(dm.createdAt, style: .time)
                         .font(.caption2)

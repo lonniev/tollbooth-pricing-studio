@@ -62,13 +62,15 @@ struct DMConversation: Identifiable, Sendable {
     /// other copy of one already here leaves the better of the two (a courier
     /// form replaces its text copy); anything else is appended.
     ///
-    /// Returns whether *dm* was appended as new, and the id of the optimistic
-    /// send it replaced, if any.
+    /// Returns whether *dm* was appended as new, the id of the optimistic
+    /// send it replaced, if any, and the id of any row it replaced (pending
+    /// send or a losing copy) so the caller can carry a delivered-protocol
+    /// badge onto the surviving event id.
     @discardableResult
     mutating func absorb(
         _ dm: DecryptedDM, pendingIds: Set<String> = []
-    ) -> (appended: Bool, replacedPendingId: String?) {
-        if messages.contains(where: { $0.rawEventId == dm.rawEventId }) { return (false, nil) }
+    ) -> (appended: Bool, replacedPendingId: String?, replacedMessageId: String?) {
+        if messages.contains(where: { $0.rawEventId == dm.rawEventId }) { return (false, nil, nil) }
         if dm.isFromMe, let optIdx = messages.firstIndex(where: {
             $0.isFromMe && $0.content == dm.content
                 && abs($0.createdAt.timeIntervalSince(dm.createdAt)) < 120
@@ -76,14 +78,18 @@ struct DMConversation: Identifiable, Sendable {
         }) {
             let replaced = messages[optIdx].rawEventId
             messages[optIdx] = dm
-            return (false, replaced)
+            return (false, replaced, replaced)
         }
         if let dupIdx = messages.firstIndex(where: { Self.isCopy($0, of: dm) }) {
-            if Self.prefers(dm, over: messages[dupIdx]) { messages[dupIdx] = dm }
-            return (false, nil)
+            let existingId = messages[dupIdx].rawEventId
+            if Self.prefers(dm, over: messages[dupIdx]) {
+                messages[dupIdx] = dm
+                return (false, nil, existingId)
+            }
+            return (false, nil, nil)
         }
         messages.append(dm)
-        return (true, nil)
+        return (true, nil, nil)
     }
 
     /// Most recent message in the conversation (after deduplication).
