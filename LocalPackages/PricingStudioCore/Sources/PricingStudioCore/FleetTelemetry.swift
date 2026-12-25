@@ -65,6 +65,27 @@ public enum FleetMarginHealth: String, Equatable, Sendable {
     case negative
 }
 
+/// Short reason tags shown on the Alerts tile and its origin list.
+public enum FleetAlertReason: String, Equatable, Hashable, Sendable, CaseIterable {
+    case down = "Down"
+    case bleed = "Bleed"
+    case shortfall = "Shortfall"
+}
+
+/// One alerting node: id, display/slug label, and every matching reason.
+public struct FleetAlertOrigin: Equatable, Sendable, Identifiable {
+    public var id: String { nodeId }
+    public var nodeId: String
+    public var label: String
+    public var reasons: [FleetAlertReason]
+
+    public init(nodeId: String, label: String, reasons: [FleetAlertReason]) {
+        self.nodeId = nodeId
+        self.label = label
+        self.reasons = reasons
+    }
+}
+
 public enum FleetTelemetry {
     /// Known DPYC operator fleet size used as the coverage denominator.
     public static let fleetCapacity = 21
@@ -77,13 +98,7 @@ public enum FleetTelemetry {
         let burn = sensed.reduce(0.0) { $0 + $1.burnSatsPerDay }
         let idle = sensed.reduce(0.0) { $0 + $1.idleFloorSatsPerDay }
         let revenue = sensed.reduce(0.0) { $0 + $1.patronRevenueSatsPerDay }
-        let alerts = vitals.reduce(0) { count, node in
-            var n = count
-            if node.aliveness == .down { n += 1 }
-            if node.pulse == .bleed { n += 1 }
-            if node.hasShortfall { n += 1 }
-            return n
-        }
+        let alerts = alertOrigins(vitals).reduce(0) { $0 + $1.reasons.count }
         return FleetTelemetrySnapshot(
             burnSatsPerDay: burn,
             idleFloorSatsPerDay: idle,
@@ -94,6 +109,42 @@ public enum FleetTelemetry {
             selfSensingCount: sensed.count,
             selfSensingCapacity: capacity
         )
+    }
+
+    /// Nodes that trip the same rules as `aggregate`'s `alertCount`:
+    /// `aliveness == .down`, `pulse == .bleed`, `hasShortfall`.
+    /// One origin per node; `reasons` lists every matching tag so the
+    /// summed reason count equals `alertCount`.
+    public static func alertOrigins(
+        _ vitals: [NodeVitals],
+        labelsByNodeId: [String: String] = [:]
+    ) -> [FleetAlertOrigin] {
+        var origins: [FleetAlertOrigin] = []
+        for node in vitals {
+            var reasons: [FleetAlertReason] = []
+            if node.aliveness == .down { reasons.append(.down) }
+            if node.pulse == .bleed { reasons.append(.bleed) }
+            if node.hasShortfall { reasons.append(.shortfall) }
+            guard !reasons.isEmpty else { continue }
+            let mapped = labelsByNodeId[node.nodeId]?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let slug = node.slug?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label: String
+            if let mapped, !mapped.isEmpty {
+                label = mapped
+            } else if let slug, !slug.isEmpty {
+                label = slug
+            } else {
+                label = node.nodeId
+            }
+            origins.append(FleetAlertOrigin(nodeId: node.nodeId, label: label, reasons: reasons))
+        }
+        return origins.sorted {
+            if $0.label != $1.label {
+                return $0.label.localizedCaseInsensitiveCompare($1.label) == .orderedAscending
+            }
+            return $0.nodeId < $1.nodeId
+        }
     }
 
     public static func formatSats(_ value: Double) -> String {

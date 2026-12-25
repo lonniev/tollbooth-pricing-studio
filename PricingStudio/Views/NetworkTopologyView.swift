@@ -8,13 +8,15 @@ struct NetworkTopologyView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var topologyVM = TopologyViewModel()
     @State private var selectedNpub: String?
+    /// Inspector / compact sheet visibility. Independent of `selectedNpub`
+    /// so Done keeps the node highlight and its dashed vendor edges.
+    @State private var showInspector = false
     /// Npubs of nodes whose subtree is currently collapsed in the canvas.
     /// Empty = fully expanded.
     @State private var collapsedNpubs: Set<String> = []
     @State private var lens: TopologyLens = .overview
     @State private var canvasScale: CGFloat = 1
     @State private var pinchBase: CGFloat = 1
-    @State private var showCompactInspector = false
 
     private var isCompact: Bool { sizeClass == .compact }
     private var zoomBand: SemanticZoomBand { SemanticZoomBand.band(scale: Double(canvasScale)) }
@@ -26,7 +28,11 @@ struct NetworkTopologyView: View {
             header
             FleetTelemetryBar(
                 snapshot: topologyVM.fleetSnapshot,
-                vendorSpend: topologyVM.vendorSpend
+                vendorSpend: topologyVM.vendorSpend,
+                alertOrigins: fleetAlertOrigins,
+                onAlertOriginSelected: { origin in
+                    focusNode(id: origin.nodeId)
+                }
             )
             Divider()
             graphContent
@@ -64,17 +70,16 @@ struct NetworkTopologyView: View {
 
     private var inspectorPresented: Binding<Bool> {
         Binding(
-            get: { !isCompact && selectedNpub != nil },
-            set: { if !$0 { selectedNpub = nil } }
+            get: { !isCompact && showInspector && selectedNpub != nil },
+            set: { if !$0 { showInspector = false } }
         )
     }
 
     private var compactSheetPresented: Binding<Bool> {
         Binding(
-            get: { isCompact && showCompactInspector && selectedNpub != nil },
+            get: { isCompact && showInspector && selectedNpub != nil },
             set: { presented in
-                showCompactInspector = presented
-                if !presented { selectedNpub = nil }
+                showInspector = presented
             }
         )
     }
@@ -82,6 +87,8 @@ struct NetworkTopologyView: View {
     @ViewBuilder
     private var inspectorContent: some View {
         if let id = selectedNpub, let node = findNode(id: id) {
+            let parent = parentNode(of: node.id)
+            let isAuthority = node.tier == .authority || node.tier == .primeAuthority
             OperatorObservabilityPanel(
                 title: node.displayName,
                 npub: node.tier == .vendor ? node.displayName : node.id,
@@ -90,12 +97,14 @@ struct NetworkTopologyView: View {
                 vendorSpend: topologyVM.vendorSpend,
                 vendorRow: topologyVM.vendorSpendRow(forTopologyId: node.id),
                 operatorSlug: topologyVM.vitalsByNpub[node.id]?.slug,
+                isAuthorityNode: isAuthority,
+                childOperatorSpend: isAuthority ? authorityChildSpend(for: node) : [],
+                providingAuthorityName: node.tier == .operator ? authorityName(forParent: parent) : nil,
                 onOpen: node.tier == .vendor ? nil : {
                     onNodeSelected?(node.id, node.tier)
                 },
                 onClose: {
-                    selectedNpub = nil
-                    showCompactInspector = false
+                    showInspector = false
                 }
             )
         } else {
@@ -222,6 +231,11 @@ struct NetworkTopologyView: View {
                                 alignment: .topLeading
                             )
                     }
+                    .background(
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture { clearCanvasSelection() }
+                    )
                     .gesture(
                         MagnificationGesture()
                             .onChanged { value in
@@ -395,6 +409,10 @@ struct NetworkTopologyView: View {
         let treeEdgeOpacity = metrics.treeEdgeOpacity
 
         ZStack {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { clearCanvasSelection() }
+
             ForEach(layout.edges, id: \.id) { edge in
                 Path { path in
                     let from = edge.from
@@ -474,9 +492,60 @@ struct NetworkTopologyView: View {
 
     private func selectNode(_ node: TopologyNode) {
         selectedNpub = node.id
-        if isCompact {
-            showCompactInspector = true
+        showInspector = true
+    }
+
+    private func focusNode(id: String) {
+        expandAncestors(of: id)
+        selectedNpub = id
+        showInspector = true
+    }
+
+    private func clearCanvasSelection() {
+        selectedNpub = nil
+        showInspector = false
+    }
+
+    private var fleetAlertOrigins: [FleetAlertOrigin] {
+        var labels: [String: String] = [:]
+        func walk(_ nodes: [TopologyNode]) {
+            for node in nodes {
+                labels[node.id] = node.displayName
+                walk(node.children)
+            }
         }
+        walk(topologyVM.roots)
+        for vendor in topologyVM.vendorNodes {
+            labels[vendor.id] = vendor.displayName
+        }
+        return FleetTelemetry.alertOrigins(
+            Array(topologyVM.vitalsByNpub.values),
+            labelsByNodeId: labels
+        )
+    }
+
+    private func authorityChildSpend(for node: TopologyNode) -> [OperatorAttributedSpend] {
+        guard let snapshot = topologyVM.vendorSpend else { return [] }
+        let children = node.children
+            .filter { $0.tier == .operator }
+            .map { child in
+                OperatorSpendChild(
+                    id: child.id,
+                    slug: topologyVM.vitalsByNpub[child.id]?.slug,
+                    displayName: child.displayName
+                )
+            }
+        guard !children.isEmpty else { return [] }
+        return VendorSpend.operatorSpendBreakdown(operators: children, snapshot: snapshot)
+    }
+
+    private func authorityName(forParent parent: TopologyNode?) -> String? {
+        guard let parent else { return nil }
+        if parent.tier == .authority || parent.tier == .primeAuthority {
+            if parent.id == "unregistered-operators" { return nil }
+            return parent.displayName
+        }
+        return nil
     }
 
     private func position(
@@ -758,6 +827,37 @@ struct NetworkTopologyView: View {
             return nil
         }
         return walk(topologyVM.roots)
+    }
+
+    private func parentNode(of id: String) -> TopologyNode? {
+        func walk(_ nodes: [TopologyNode], parent: TopologyNode?) -> TopologyNode? {
+            for node in nodes {
+                if node.id == id { return parent }
+                if let found = walk(node.children, parent: node) { return found }
+            }
+            return nil
+        }
+        return walk(topologyVM.roots, parent: nil)
+    }
+
+    /// Uncollapse every ancestor so a node hidden by a collapsed Authority
+    /// (or Prime) branch is laid out on the canvas.
+    private func expandAncestors(of id: String) {
+        var ancestors: [String] = []
+        func walk(_ nodes: [TopologyNode], path: [String]) -> Bool {
+            for node in nodes {
+                if node.id == id {
+                    ancestors = path
+                    return true
+                }
+                if walk(node.children, path: path + [node.id]) { return true }
+            }
+            return false
+        }
+        _ = walk(topologyVM.roots, path: [])
+        for ancestor in ancestors {
+            collapsedNpubs.remove(ancestor)
+        }
     }
 
     private func endpoint(for node: TopologyNode) -> String? {

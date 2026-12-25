@@ -346,6 +346,72 @@ public struct VendorOperatorSpend: Equatable, Sendable, Identifiable {
     }
 }
 
+/// Child operator identity used when an Authority inspects spend by operator.
+public struct OperatorSpendChild: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var slug: String?
+    public var displayName: String
+
+    public init(id: String, slug: String? = nil, displayName: String) {
+        self.id = id
+        self.slug = slug
+        self.displayName = displayName
+    }
+}
+
+/// One child operator's slice of an Authority-billed vendor snapshot.
+public struct OperatorAttributedSpend: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var slug: String?
+    public var displayName: String
+    public var dailyUsd: Double
+    public var vendors: [VendorOperatorSpend]
+
+    public init(
+        id: String,
+        slug: String? = nil,
+        displayName: String,
+        dailyUsd: Double,
+        vendors: [VendorOperatorSpend]
+    ) {
+        self.id = id
+        self.slug = slug
+        self.displayName = displayName
+        self.dailyUsd = dailyUsd
+        self.vendors = vendors
+    }
+}
+
+/// Operator-side view of Authority-provided vendor resources.
+/// `dailyUsd` is the operator's slice of the Authority bill, not a second charge.
+public struct OperatorAuthorityConsumption: Equatable, Sendable {
+    public var authorityName: String?
+    public var dailyUsd: Double
+    public var vendors: [VendorOperatorSpend]
+    public var selfSensedCalls: Int
+    public var neonQueries: Int
+    public var llmTokens: Int
+    public var selfSensedVendors: [VendorBill]
+
+    public init(
+        authorityName: String? = nil,
+        dailyUsd: Double = 0,
+        vendors: [VendorOperatorSpend] = [],
+        selfSensedCalls: Int = 0,
+        neonQueries: Int = 0,
+        llmTokens: Int = 0,
+        selfSensedVendors: [VendorBill] = []
+    ) {
+        self.authorityName = authorityName
+        self.dailyUsd = dailyUsd
+        self.vendors = vendors
+        self.selfSensedCalls = selfSensedCalls
+        self.neonQueries = neonQueries
+        self.llmTokens = llmTokens
+        self.selfSensedVendors = selfSensedVendors
+    }
+}
+
 /// Compact Layer 2 numbers the Fleet Telemetry Bar can render.
 public struct FleetSpendDisplay: Equatable, Sendable {
     public var usesLayer2: Bool
@@ -464,6 +530,72 @@ public enum VendorSpend {
     ) -> Double {
         attributionRows(vendors: vendors, slug: slug, displayName: displayName)
             .reduce(0) { $0 + $1.dailyUsd }
+    }
+
+    /// Authority perspective: each child operator's attributed daily USD
+    /// across Authority-billed vendors, highest spend first, then name.
+    public static func operatorSpendBreakdown(
+        operators: [OperatorSpendChild],
+        snapshot: VendorSpendSnapshot
+    ) -> [OperatorAttributedSpend] {
+        let vendors = Array(snapshot.vendors.values)
+        let rows = operators.map { child in
+            let vendorRows = attributionRows(
+                vendors: vendors,
+                slug: child.slug,
+                displayName: child.displayName
+            )
+            return OperatorAttributedSpend(
+                id: child.id,
+                slug: child.slug,
+                displayName: child.displayName,
+                dailyUsd: vendorRows.reduce(0) { $0 + $1.dailyUsd },
+                vendors: vendorRows
+            )
+        }
+        return rows.sorted {
+            if $0.dailyUsd != $1.dailyUsd { return $0.dailyUsd > $1.dailyUsd }
+            let nameOrder = $0.displayName.localizedCaseInsensitiveCompare($1.displayName)
+            if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+            return $0.id < $1.id
+        }
+    }
+
+    /// Operator perspective: this operator's slice of Authority-billed
+    /// vendors plus self-sensed usage. Fleet totals stay on `summary`.
+    public static func operatorAuthorityConsumption(
+        authorityName: String?,
+        slug: String?,
+        displayName: String,
+        snapshot: VendorSpendSnapshot?,
+        vitals: NodeVitals?
+    ) -> OperatorAuthorityConsumption {
+        let vendors: [VendorOperatorSpend]
+        if let snapshot {
+            vendors = snapshot.attributionRows(slug: slug, displayName: displayName)
+        } else {
+            vendors = []
+        }
+        let sensed = vitals?.vendors ?? []
+        return OperatorAuthorityConsumption(
+            authorityName: authorityName,
+            dailyUsd: vendors.reduce(0) { $0 + $1.dailyUsd },
+            vendors: vendors,
+            selfSensedCalls: sensed.reduce(0) { $0 + $1.calls },
+            neonQueries: vitals?.neonQueries ?? 0,
+            llmTokens: vitals?.llmTokens ?? 0,
+            selfSensedVendors: sensed
+        )
+    }
+
+    /// Layer 2 fleet burn is the Authority `summary` only. Operator slices
+    /// are already inside that total and must not be added again.
+    public static func fleetLayer2BurnUsd(_ snapshot: VendorSpendSnapshot) -> Double {
+        snapshot.summary.dailyBurnUsd
+    }
+
+    public static func attributedOperatorSpendTotal(_ rows: [OperatorAttributedSpend]) -> Double {
+        rows.reduce(0) { $0 + $1.dailyUsd }
     }
 
     public static func attributionRows(
