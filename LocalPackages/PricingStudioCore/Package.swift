@@ -4,8 +4,8 @@ import PackageDescription
 // PricingStudioCore — host-free pure-logic extracted from the app so its tests
 // run in CI via `swift test` (no simulator, no app launch). Slices:
 // Secure-Courier request forms (CourierForm, CourierPayload), resuming an
-// already-open credential channel from the form DM the mailbox already holds
-// (CourierChannelResume), npub-proof approval classification
+// already-open credential channel onto the ready card from the form DM the
+// mailbox already holds (CourierChannelResume), npub-proof approval classification
 // (ProofApprovalService), proof provenance, notification prefs (including Approvals
 // Only and Approvals-on-Watch banner suppression), the Watchifier HTTPS client
 // (WatchifierClient), multi-identity Watch registration and pending merge

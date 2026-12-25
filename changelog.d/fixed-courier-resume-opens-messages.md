@@ -1,0 +1,1 @@
+- Returning to an already-open Secure Courier channel now lands on the ready card — Open Messages to reply, Collect Reply if the DM is already sent — instead of draining the relay and stranding the card on Reply Not Found. Reply Not Found also offers Open Messages beside Try Again.

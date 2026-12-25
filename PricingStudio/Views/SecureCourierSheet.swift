@@ -75,6 +75,9 @@ struct SecureCourierCard: View {
     /// Structured `error_code` from the last Channel Failed, when the operator
     /// sent one. Busy is not a reachability fault.
     @State private var failureCode: String = ""
+    /// True when Begin/Retry recovered an already-open channel instead of
+    /// opening a new one. Drives the ready-card resume copy.
+    @State private var resumingOpenChannel = false
 
     enum Phase: Equatable {
         case explain
@@ -224,7 +227,10 @@ struct SecureCourierCard: View {
         switch phase {
         case .explain: return "Secure Courier — \(operatorName)"
         case .calling: return "Contacting \(operatorName)..."
-        case .ready: return "Channel Open — Reply via DM"
+        case .ready:
+            return resumingOpenChannel
+                ? CourierChannelResume.resumeReadyTitle
+                : "Channel Open — Reply via DM"
         case .collecting: return "Collecting Credentials..."
         case .received: return "Credentials Sent."
         case .collectFailed: return "Reply Not Found"
@@ -286,6 +292,7 @@ struct SecureCourierCard: View {
             HStack {
                 Spacer()
                 Button {
+                    resumingOpenChannel = false
                     phase = .calling
                     Task { await beginCourierFlow() }
                 } label: {
@@ -331,9 +338,15 @@ struct SecureCourierCard: View {
 
     private func readyContent(nonce: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Open Messages for **\(effectiveSenderName)** and reply to the secure courier form.")
-                .font(.caption)
-                .foregroundStyle(.primary)
+            if resumingOpenChannel {
+                Text(CourierChannelResume.resumeReadyCopy)
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+            } else {
+                Text("Open Messages for **\(effectiveSenderName)** and reply to the secure courier form.")
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+            }
 
             // Which conversation to open — the mailbox the DM was addressed to,
             // which is not the service receiving the secrets when those differ.
@@ -384,31 +397,25 @@ struct SecureCourierCard: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
-            HStack(spacing: 8) {
-                if let onOpenMessages {
-                    Button {
-                        onOpenMessages()
-                    } label: {
-                        Label("Open Messages", systemImage: "message.fill")
-                            .font(.caption)
+            courierActionRow(
+                leading: onOpenMessages.map { open in
+                    CourierAction(
+                        title: "Open Messages",
+                        systemImage: "message.fill",
+                        tint: .blue,
+                        action: open
+                    )
+                },
+                trailing: CourierAction(
+                    title: "Collect Reply",
+                    systemImage: "envelope.open.fill",
+                    tint: .green,
+                    action: {
+                        phase = .collecting
+                        Task { await collectCredentials() }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .tint(.blue)
-                }
-
-                Spacer()
-                Button {
-                    phase = .collecting
-                    Task { await collectCredentials() }
-                } label: {
-                    Label("Collect Reply", systemImage: "envelope.open.fill")
-                        .font(.caption)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .tint(.green)
-            }
+                )
+            )
         }
     }
 
@@ -493,19 +500,25 @@ struct SecureCourierCard: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
-            HStack {
-                Spacer()
-                Button {
-                    phase = .collecting
-                    Task { await collectCredentials() }
-                } label: {
-                    Label("Try Again", systemImage: "arrow.clockwise")
-                        .font(.caption)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .tint(.green)
-            }
+            courierActionRow(
+                leading: onOpenMessages.map { open in
+                    CourierAction(
+                        title: "Open Messages",
+                        systemImage: "message.fill",
+                        tint: .blue,
+                        action: open
+                    )
+                },
+                trailing: CourierAction(
+                    title: "Try Again",
+                    systemImage: "arrow.clockwise",
+                    tint: .green,
+                    action: {
+                        phase = .collecting
+                        Task { await collectCredentials() }
+                    }
+                )
+            )
         }
     }
 
@@ -532,13 +545,61 @@ struct SecureCourierCard: View {
         }
     }
 
+    // MARK: - Actions
+
+    private struct CourierAction {
+        let title: String
+        let systemImage: String
+        let tint: Color
+        let action: () -> Void
+    }
+
+    /// Leading + trailing courier buttons. Side-by-side when they fit;
+    /// stacked when a phone, large Dynamic Type, or a narrow card would
+    /// otherwise wrap the labels.
+    @ViewBuilder
+    private func courierActionRow(leading: CourierAction?, trailing: CourierAction) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                if let leading {
+                    courierActionButton(leading)
+                }
+                Spacer(minLength: 8)
+                courierActionButton(trailing)
+            }
+            VStack(alignment: .trailing, spacing: 8) {
+                if let leading {
+                    courierActionButton(leading)
+                }
+                courierActionButton(trailing)
+            }
+        }
+    }
+
+    private func courierActionButton(_ action: CourierAction) -> some View {
+        Button(action: action.action) {
+            Label(action.title, systemImage: action.systemImage)
+                .font(.caption)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+        .tint(action.tint)
+    }
+
     // MARK: - Network
 
     /// Retry after Channel Failed. An open channel cannot be requested again
-    /// on tollbooth-dpyc 0.140.0, so collect with the phrase already held or
-    /// recovered from the mailbox DM instead of asking for a new channel.
+    /// on tollbooth-dpyc 0.140.0, so resume the ready card with the phrase
+    /// already held or recovered from the mailbox DM instead of asking for a
+    /// new channel — and instead of draining the relay before the human replies.
     private func retryCourierFlow() async {
-        if await collectUsingRecoveredPhrase() { return }
+        let recovered = await resolveOpenChannel()
+        if case .ready(let channel) = CourierChannelResume.retryResume(recovered: recovered) {
+            landOnReady(channel, resuming: true)
+            return
+        }
         await beginCourierFlow()
     }
 
@@ -556,10 +617,12 @@ struct SecureCourierCard: View {
                     nonce: nonce,
                     relay: json["rendezvous_relay"] as? String ?? ""
                 )
+                resumingOpenChannel = false
                 phase = .ready(nonce: nonce)
             } else {
                 currentNonce = ""
                 currentRendezvousRelay = ""
+                resumingOpenChannel = false
                 phase = .ready(nonce: CourierChannelResume.placeholderNonce)
             }
         } catch {
@@ -567,9 +630,14 @@ struct SecureCourierCard: View {
             let message = error.localizedDescription
             failureCode = code ?? ""
             if CourierChannelResume.isChannelBusy(code: code, message: message) {
-                // The open request is still answerable. Collect the reply that
-                // may already be on the relay rather than asking again.
-                if await collectUsingRecoveredPhrase() { return }
+                // The open request is still answerable. Resume the ready card
+                // so the human can reply (or Collect Reply) rather than
+                // draining the relay before a reply exists.
+                let recovered = await resolveOpenChannel()
+                if case .ready(let channel) = CourierChannelResume.resumeAfterBusy(recovered: recovered) {
+                    landOnReady(channel, resuming: true)
+                    return
+                }
                 phase = .failed(CourierChannelResume.busyWithoutPhraseDetail(serverMessage: message))
                 return
             }
@@ -577,13 +645,12 @@ struct SecureCourierCard: View {
         }
     }
 
-    /// Recover the open channel's session phrase and collect. Returns false
-    /// when no phrase is available, so the caller can request a channel.
-    private func collectUsingRecoveredPhrase() async -> Bool {
-        guard let channel = await resolveOpenChannel() else { return false }
+    /// Remember the recovered channel and show the ready card. Collect Reply
+    /// stays a tap: each collect drains the relay.
+    private func landOnReady(_ channel: CourierChannelResume.OpenChannel, resuming: Bool) {
         rememberOpenChannel(nonce: channel.nonce, relay: channel.rendezvousRelay)
-        await collectCredentials()
-        return true
+        resumingOpenChannel = resuming
+        phase = .ready(nonce: channel.nonce)
     }
 
     private func resolveOpenChannel() async -> CourierChannelResume.OpenChannel? {

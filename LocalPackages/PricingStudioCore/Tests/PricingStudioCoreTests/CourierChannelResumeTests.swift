@@ -1,11 +1,13 @@
 import XCTest
 @testable import PricingStudioCore
 
-/// Pins resume-and-collect for an already-open credential channel.
+/// Pins resume-to-ready for an already-open credential channel.
 ///
 /// On tollbooth-dpyc 0.140.0 a second `request_credential_channel` is
-/// `courier_channel_busy` and does not return the open phrase. Retry must
-/// collect with the phrase from the form DM the mailbox already received.
+/// `courier_channel_busy` and does not return the open phrase. Begin and
+/// Retry must recover the phrase from the form DM the mailbox already
+/// received and land on the ready card — Open Messages / Collect Reply —
+/// rather than draining the relay before a reply exists.
 final class CourierChannelResumeTests: XCTestCase {
 
     private let nonce = "bold-hawk-42"
@@ -264,6 +266,74 @@ final class CourierChannelResumeTests: XCTestCase {
             CourierChannelResume.failureHeadline(code: nil, message: "timeout"),
             "Couldn't reach the operator."
         )
+    }
+
+    // MARK: - Resume to ready
+
+    func testBusyWithRecoveredPhraseResumesToReady() throws {
+        let recovered = try XCTUnwrap(CourierChannelResume.recoverOpenChannel(
+            from: [try formMessage()],
+            service: service, mailboxNpub: mailbox, endpoint: endpoint, now: now
+        ))
+        XCTAssertEqual(
+            CourierChannelResume.resumeAfterBusy(recovered: recovered),
+            .ready(recovered)
+        )
+    }
+
+    func testBusyWithoutPhraseDoesNotRequestANewChannel() {
+        XCTAssertEqual(
+            CourierChannelResume.resumeAfterBusy(recovered: nil),
+            .missingPhrase
+        )
+        let placeholder = CourierChannelResume.OpenChannel(
+            nonce: CourierChannelResume.placeholderNonce,
+            rendezvousRelay: relay, service: service,
+            mailboxNpub: mailbox, endpoint: endpoint, savedAt: now
+        )
+        XCTAssertEqual(
+            CourierChannelResume.resumeAfterBusy(recovered: placeholder),
+            .missingPhrase
+        )
+    }
+
+    func testRetryResumesReadyWhenAPhraseIsRecovered() throws {
+        let recovered = try XCTUnwrap(CourierChannelResume.recoverOpenChannel(
+            from: [try formMessage()],
+            service: service, mailboxNpub: mailbox, endpoint: endpoint, now: now
+        ))
+        XCTAssertEqual(
+            CourierChannelResume.retryResume(recovered: recovered),
+            .ready(recovered)
+        )
+    }
+
+    func testRetryRequestsAChannelWhenNoPhraseIsRecovered() {
+        XCTAssertEqual(
+            CourierChannelResume.retryResume(recovered: nil),
+            .requestChannel
+        )
+    }
+
+    func testResumeReadyCopyTellsTheHumanToOpenMessagesOrCollect() {
+        XCTAssertEqual(
+            CourierChannelResume.resumeReadyTitle,
+            "Channel Already Open"
+        )
+        XCTAssertEqual(
+            CourierChannelResume.resumeReadyCopy,
+            "A Secure Courier channel is already open. Reply to the DM in Messages, or tap Collect Reply if you already sent it."
+        )
+        XCTAssertTrue(CourierChannelResume.resumeReadyCopy.contains("Messages"))
+        XCTAssertTrue(CourierChannelResume.resumeReadyCopy.contains("Collect Reply"))
+    }
+
+    func testBusyWithoutPhraseHintAsksToResumeTheOpenChannel() {
+        let detail = CourierChannelResume.busyWithoutPhraseDetail(
+            serverMessage: "A request for this npub is still open."
+        )
+        XCTAssertTrue(detail.contains("Open Messages"))
+        XCTAssertTrue(detail.lowercased().contains("resume"))
     }
 
     // MARK: - Persistence

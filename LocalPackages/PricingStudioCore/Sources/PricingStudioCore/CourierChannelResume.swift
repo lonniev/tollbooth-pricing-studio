@@ -7,7 +7,10 @@ import Foundation
 /// (`courier_channel_busy`) and does not return the open channel's session
 /// phrase. `receive_credentials` still needs that phrase. The phrase was
 /// already delivered to the mailbox the form DM was addressed to, so the
-/// party that received the DM can recover it and collect the reply.
+/// party that received the DM can recover it and land on the ready card —
+/// Open Messages to reply, Collect Reply only after the human has sent it.
+/// Collecting immediately would drain the relay before a reply exists and
+/// strand the card on Reply Not Found.
 ///
 /// This type never talks to a relay or an operator. Callers pass messages
 /// the mailbox has already decrypted.
@@ -72,6 +75,17 @@ public enum CourierChannelResume: Sendable {
         case requestChannel
     }
 
+    /// Where the courier card lands when a channel is already open, or when
+    /// Retry recovers that channel's phrase.
+    public enum ResumeStep: Equatable, Sendable {
+        /// Phrase recovered: show the ready card. Do not drain the relay yet.
+        case ready(OpenChannel)
+        /// Channel is busy and the phrase could not be recovered.
+        case missingPhrase
+        /// No open channel: ask the operator to open one.
+        case requestChannel
+    }
+
     // MARK: - Busy detection
 
     /// Whether *code* / *message* is the operator refusing a second open.
@@ -88,6 +102,29 @@ public enum CourierChannelResume: Sendable {
         let nonce = heldNonce.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !nonce.isEmpty, nonce != placeholderNonce else { return .requestChannel }
         return .collect(nonce: nonce, rendezvousRelay: heldRelay)
+    }
+
+    /// After `request_credential_channel` is refused as busy: resume onto
+    /// the ready card when the mailbox still holds the session phrase.
+    public static func resumeAfterBusy(recovered: OpenChannel?) -> ResumeStep {
+        guard let channel = usableChannel(recovered) else { return .missingPhrase }
+        return .ready(channel)
+    }
+
+    /// Retry after Channel Failed: resume a recovered phrase onto ready
+    /// rather than draining the relay. Ask for a new channel only when no
+    /// phrase is available.
+    public static func retryResume(recovered: OpenChannel?) -> ResumeStep {
+        guard let channel = usableChannel(recovered) else { return .requestChannel }
+        return .ready(channel)
+    }
+
+    /// A recovered channel whose phrase can be shown on the ready card.
+    private static func usableChannel(_ recovered: OpenChannel?) -> OpenChannel? {
+        guard let recovered else { return nil }
+        let nonce = recovered.nonce.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !nonce.isEmpty, nonce != placeholderNonce else { return nil }
+        return recovered
     }
 
     /// The ready-screen stand-in used when a channel opened without a phrase.
@@ -169,10 +206,17 @@ public enum CourierChannelResume: Sendable {
         return "Couldn't reach the operator."
     }
 
+    /// Ready-card title when resuming a channel that is already open.
+    public static let resumeReadyTitle = "Channel Already Open"
+
+    /// Ready-card subtitle when resuming a channel that is already open.
+    public static let resumeReadyCopy =
+        "A Secure Courier channel is already open. Reply to the DM in Messages, or tap Collect Reply if you already sent it."
+
     /// Detail when the channel is busy and Messages held no phrase.
     public static func busyWithoutPhraseDetail(serverMessage: String) -> String {
         let trimmed = serverMessage.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hint = "Open Messages for the courier form, then Retry so the reply can be collected."
+        let hint = "Open Messages for the courier form, then Retry to resume the open channel."
         if trimmed.isEmpty { return hint }
         return "\(trimmed) \(hint)"
     }
