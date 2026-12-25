@@ -62,6 +62,9 @@
 		PAY000100000000000000B1 /* PaymentApprovalCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = PAY000100000000000000A1 /* PaymentApprovalCard.swift */; };
 		PAY000200000000000000B1 /* PaymentApprovalCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = PAY000200000000000000A1 /* PaymentApprovalCoordinator.swift */; };
 		PAY000300000000000000B1 /* WatchifierPhoneRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = PAY000300000000000000A1 /* WatchifierPhoneRegistration.swift */; };
+		GRNT000100000000000000B1 /* MCPService+ActiveGrants.swift in Sources */ = {isa = PBXBuildFile; fileRef = GRNT000100000000000000A1 /* MCPService+ActiveGrants.swift */; };
+		GRNT000200000000000000B1 /* ActiveGrantsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = GRNT000200000000000000A1 /* ActiveGrantsViewModel.swift */; };
+		GRNT000300000000000000B1 /* ActiveGrantsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = GRNT000300000000000000A1 /* ActiveGrantsView.swift */; };
 		AA00000100000000000000CE /* TrafficLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000000FE /* TrafficLogView.swift */; };
 		AA00000100000000000001B1 /* Authority.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000001A1 /* Authority.swift */; };
 		AA00000100000000000001B2 /* AuthorityCollectionViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000001A2 /* AuthorityCollectionViewModel.swift */; };
@@ -518,6 +521,9 @@
 		PAY000100000000000000A1 /* PaymentApprovalCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentApprovalCard.swift; sourceTree = "<group>"; };
 		PAY000200000000000000A1 /* PaymentApprovalCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentApprovalCoordinator.swift; sourceTree = "<group>"; };
 		PAY000300000000000000A1 /* WatchifierPhoneRegistration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchifierPhoneRegistration.swift; sourceTree = "<group>"; };
+		GRNT000100000000000000A1 /* MCPService+ActiveGrants.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MCPService+ActiveGrants.swift"; sourceTree = "<group>"; };
+		GRNT000200000000000000A1 /* ActiveGrantsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActiveGrantsViewModel.swift; sourceTree = "<group>"; };
+		GRNT000300000000000000A1 /* ActiveGrantsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActiveGrantsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -671,6 +677,7 @@
 				1C4F947E5CB64034B5AEBF69 /* OperatorProofService.swift */,
 				E5C0000200000000000000A1 /* EscrowSigningService.swift */,
 				AA00000100000000000000E4 /* MCPService.swift */,
+				GRNT000100000000000000A1 /* MCPService+ActiveGrants.swift */,
 				AA0000010000000000000F21 /* HolderConnection.swift */,
 				AA00000100000000000000E6 /* RegistryService.swift */,
 				AADD000100000000000000FD /* RelayTrafficStore.swift */,
@@ -714,6 +721,7 @@
 				AA0000010000000000000233 /* ChatViewModel.swift */,
 				AA0000010000000000000234 /* TestCallViewModel.swift */,
 				AA0000010000000000000301 /* PatronAccountViewModel.swift */,
+				GRNT000200000000000000A1 /* ActiveGrantsViewModel.swift */,
 				AA0000010000000000000413 /* AssistantViewModel.swift */,
 				AA0000010000000000000901 /* PricingConsultantViewModel.swift */,
 				AA0000010000000000000B04 /* SecondOpinionViewModel.swift */,
@@ -769,6 +777,7 @@
 				F10B000100000000000000A1 /* OperatorObservabilityPanel.swift */,
 				ORCL000100000000000000A1 /* OracleChatView.swift */,
 				AA0000010000000000000302 /* PatronDetailView.swift */,
+				GRNT000300000000000000A1 /* ActiveGrantsView.swift */,
 				PATR000100000000000000A1 /* PatronDetailHeader.swift */,
 				AA000001000000000000F001 /* AvatarPickerView.swift */,
 				AA0000010000000000000E01 /* InvoiceListView.swift */,
@@ -1255,6 +1264,7 @@
 				AA00000100000000000000B2 /* PricingModel.swift in Sources */,
 				AA00000100000000000000B3 /* MemberRecord.swift in Sources */,
 				AA00000100000000000000B4 /* MCPService.swift in Sources */,
+				GRNT000100000000000000B1 /* MCPService+ActiveGrants.swift in Sources */,
 				AA0000010000000000000F20 /* HolderConnection.swift in Sources */,
 				AA00000100000000000000B6 /* RegistryService.swift in Sources */,
 				AADD000100000000000000FC /* RelayTrafficStore.swift in Sources */,
@@ -1331,7 +1341,9 @@
 				AA0000010000000000000248 /* ChatFontPicker.swift in Sources */,
 				AA0000010000000000000249 /* NoNsecView.swift in Sources */,
 				AA0000010000000000000311 /* PatronAccountViewModel.swift in Sources */,
+				GRNT000200000000000000B1 /* ActiveGrantsViewModel.swift in Sources */,
 				AA0000010000000000000312 /* PatronDetailView.swift in Sources */,
+				GRNT000300000000000000B1 /* ActiveGrantsView.swift in Sources */,
 				PATR000100000000000000B1 /* PatronDetailHeader.swift in Sources */,
 				AA000001000000000000F002 /* AvatarPickerView.swift in Sources */,
 				AA0000010000000000000E11 /* InvoiceListView.swift in Sources */,
