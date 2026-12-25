@@ -31,6 +31,10 @@ struct AddOperatorSheet: View {
     @State private var oracleLookupInFlight = false
     @State private var oracleLookupNote: String?
 
+    /// Set once Add saved the operator, so a retry only re-runs the NIP-05 sync.
+    @State private var added = false
+    @State private var nip05Save = Nip05SaveState()
+
     /// The npub field's authoritative value:
     /// - if the user edited an nsec that derived a valid npub, the derived
     ///   value wins (and the npub field is locked to it for visibility);
@@ -71,6 +75,7 @@ struct AddOperatorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                SaveProblemSection(problem: nip05Save.problem)
 
                 // 1. Display Name (required) ------------------------------
                 Section {
@@ -228,8 +233,12 @@ struct AddOperatorSheet: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") { saveAndDismiss() }
-                        .disabled(!isValid)
+                    if nip05Save.saving {
+                        ProgressView()
+                    } else {
+                        Button(added ? "Retry" : "Add") { saveAndDismiss() }
+                            .disabled(!isValid)
+                    }
                 }
             }
         }
@@ -255,25 +264,30 @@ struct AddOperatorSheet: View {
         let trimmedNsec = nsec.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedNip05 = nip05.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        viewModel.addOperator(
-            npub: finalNpub,
-            displayName: trimmedName,
-            mcpEndpointURL: trimmedURL,
-            context: modelContext
-        )
-        if !trimmedNip05.isEmpty {
-            viewModel.selectedOperator?.nip05 = trimmedNip05
-            try? modelContext.save()
-        }
-        if !trimmedNsec.isEmpty {
-            try? KeychainService.saveNsec(trimmedNsec, forNpub: finalNpub)
-        }
-        if !trimmedNip05.isEmpty {
-            NostrProfileService.publishNip05InBackground(
-                npub: finalNpub, nip05: trimmedNip05, displayName: trimmedName
+        if !added {
+            viewModel.addOperator(
+                npub: finalNpub,
+                displayName: trimmedName,
+                mcpEndpointURL: trimmedURL,
+                context: modelContext
             )
+            if !trimmedNsec.isEmpty {
+                try? KeychainService.saveNsec(trimmedNsec, forNpub: finalNpub)
+            }
+            added = true
         }
-        dismiss()
+        viewModel.selectedOperator?.nip05 = trimmedNip05.isEmpty ? nil : trimmedNip05
+        try? modelContext.save()
+        guard !trimmedNip05.isEmpty else {
+            dismiss()
+            return
+        }
+        nip05Save.run(
+            npub: finalNpub, previousNip05: nil, nip05: trimmedNip05,
+            displayName: trimmedName, context: modelContext
+        ) {
+            dismiss()
+        }
     }
 
     // MARK: - Key derivation

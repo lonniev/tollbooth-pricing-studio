@@ -67,6 +67,7 @@
 		AA00000100000000000001B2 /* AuthorityCollectionViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000001A2 /* AuthorityCollectionViewModel.swift */; };
 		AA00000100000000000001B3 /* AddAuthoritySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000001A3 /* AddAuthoritySheet.swift */; };
 		AA00000100000000000001B4 /* EditAuthoritySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000001A4 /* EditAuthoritySheet.swift */; };
+		N05S000100000000000000B1 /* Nip05SaveSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = N05S000100000000000000A1 /* Nip05SaveSection.swift */; };
 		AA00000100000000000001B5 /* PricingTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000001A5 /* PricingTarget.swift */; };
 		AA00000100000000000001B6 /* AuthorityDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000001A6 /* AuthorityDetailView.swift */; };
 		AA00000100000000000001B7 /* TopologyViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000001A7 /* TopologyViewModel.swift */; };
@@ -333,6 +334,7 @@
 		AA00000100000000000001A2 /* AuthorityCollectionViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthorityCollectionViewModel.swift; sourceTree = "<group>"; };
 		AA00000100000000000001A3 /* AddAuthoritySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddAuthoritySheet.swift; sourceTree = "<group>"; };
 		AA00000100000000000001A4 /* EditAuthoritySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditAuthoritySheet.swift; sourceTree = "<group>"; };
+		N05S000100000000000000A1 /* Nip05SaveSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nip05SaveSection.swift; sourceTree = "<group>"; };
 		AA00000100000000000001A5 /* PricingTarget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PricingTarget.swift; sourceTree = "<group>"; };
 		AA00000100000000000001A6 /* AuthorityDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthorityDetailView.swift; sourceTree = "<group>"; };
 		AA00000100000000000001A7 /* TopologyViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopologyViewModel.swift; sourceTree = "<group>"; };
@@ -759,6 +761,7 @@
 				AA00000100000000000000FE /* TrafficLogView.swift */,
 				AA00000100000000000001A3 /* AddAuthoritySheet.swift */,
 				AA00000100000000000001A4 /* EditAuthoritySheet.swift */,
+				N05S000100000000000000A1 /* Nip05SaveSection.swift */,
 				AA00000100000000000001A6 /* AuthorityDetailView.swift */,
 				AA00000100000000000001A8 /* NetworkTopologyView.swift */,
 				F10B000100000000000000A1 /* OperatorObservabilityPanel.swift */,
@@ -1295,6 +1298,7 @@
 				AA00000100000000000001B2 /* AuthorityCollectionViewModel.swift in Sources */,
 				AA00000100000000000001B3 /* AddAuthoritySheet.swift in Sources */,
 				AA00000100000000000001B4 /* EditAuthoritySheet.swift in Sources */,
+				N05S000100000000000000B1 /* Nip05SaveSection.swift in Sources */,
 				AA00000100000000000001B5 /* PricingTarget.swift in Sources */,
 				AA00000100000000000001B6 /* AuthorityDetailView.swift in Sources */,
 				AA00000100000000000001B7 /* TopologyViewModel.swift in Sources */,

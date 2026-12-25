@@ -25,6 +25,10 @@ struct EditOperatorSheet: View {
     /// The relays' profile does not yet claim the saved NIP-05, so Save
     /// enables to publish it.
     @State private var profileStale = false
+    /// The NIP-05 the relay last held for this operator, so a Save that drops
+    /// or renames it frees the old `@tollbooth-dpyc.org` name.
+    @State private var baseNip05: String?
+    @State private var nip05Save = Nip05SaveState()
 
     init(viewModel: OperatorCollectionViewModel, operator_: Operator, pricingVM: PricingViewModel? = nil) {
         self.viewModel = viewModel
@@ -32,6 +36,7 @@ struct EditOperatorSheet: View {
         self.operator_ = operator_
         self._displayName = State(initialValue: operator_.displayName)
         self._nip05 = State(initialValue: operator_.nip05 ?? "")
+        self._baseNip05 = State(initialValue: operator_.nip05)
         self._mcpEndpointURL = State(initialValue: operator_.mcpEndpointURL ?? "")
     }
 
@@ -62,6 +67,7 @@ struct EditOperatorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                SaveProblemSection(problem: nip05Save.problem)
 
                 // 1. Display Name (required) ------------------------------
                 Section {
@@ -202,8 +208,12 @@ struct EditOperatorSheet: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { saveAndDismiss() }
-                        .disabled(!canSave)
+                    if nip05Save.saving {
+                        ProgressView()
+                    } else {
+                        Button("Save") { saveAndDismiss() }
+                            .disabled(!canSave && nip05Save.problem == nil)
+                    }
                 }
             }
             .task {
@@ -255,9 +265,11 @@ struct EditOperatorSheet: View {
         if !trimmedNsec.isEmpty {
             try? KeychainService.saveNsec(trimmedNsec, forNpub: operator_.npub)
         }
-        NostrProfileService.publishNip05InBackground(
-            npub: operator_.npub, nip05: operator_.nip05, displayName: operator_.displayName
-        )
-        dismiss()
+        nip05Save.run(
+            npub: operator_.npub, previousNip05: baseNip05, nip05: operator_.nip05,
+            displayName: operator_.displayName, context: modelContext
+        ) {
+            dismiss()
+        }
     }
 }

@@ -32,6 +32,9 @@ struct AddAuthoritySheet: View {
     @State private var keyError: String?
     @State private var generatedKeys = false
     @State private var copiedNsec = false
+    /// Set once Add saved the authority, so a retry only re-runs the NIP-05 sync.
+    @State private var added = false
+    @State private var nip05Save = Nip05SaveState()
 
     init(viewModel: AuthorityCollectionViewModel, prefill: AdoptionPrefill? = nil) {
         self.viewModel = viewModel
@@ -53,6 +56,7 @@ struct AddAuthoritySheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                SaveProblemSection(problem: nip05Save.problem)
                 if let prefill {
                     adoptionBanner(prefill)
                 }
@@ -194,10 +198,14 @@ struct AddAuthoritySheet: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isAdoption ? "Adopt" : "Add") {
-                        commit()
+                    if nip05Save.saving {
+                        ProgressView()
+                    } else {
+                        Button(added ? "Retry" : (isAdoption ? "Adopt" : "Add")) {
+                            commit()
+                        }
+                        .disabled(!isValid)
                     }
-                    .disabled(!isValid)
                 }
             }
         }
@@ -231,7 +239,14 @@ struct AddAuthoritySheet: View {
         let trimmedDisplay = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedNip05 = nip05.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if let prefill {
+        if added {
+            // Retry: the authority is saved; keep its NIP-05 in step with the field.
+            let descriptor = FetchDescriptor<Authority>(predicate: #Predicate { $0.npub == finalNpub })
+            if let auth = try? modelContext.fetch(descriptor).first {
+                auth.nip05 = trimmedNip05.isEmpty ? nil : trimmedNip05
+                try? modelContext.save()
+            }
+        } else if let prefill {
             viewModel.ensureAuthority(
                 npub: finalNpub,
                 displayName: trimmedDisplay,
@@ -266,13 +281,17 @@ struct AddAuthoritySheet: View {
         if !trimmedNsec.isEmpty {
             try? KeychainService.saveNsec(trimmedNsec, forNpub: finalNpub)
         }
-        if !trimmedNip05.isEmpty {
-            NostrProfileService.publishNip05InBackground(
-                npub: finalNpub, nip05: trimmedNip05, displayName: trimmedDisplay
-            )
+        added = true
+        guard !trimmedNip05.isEmpty else {
+            dismiss()
+            return
         }
-
-        dismiss()
+        nip05Save.run(
+            npub: finalNpub, previousNip05: nil, nip05: trimmedNip05,
+            displayName: trimmedDisplay, context: modelContext
+        ) {
+            dismiss()
+        }
     }
 
     private func generateNewKeys() {

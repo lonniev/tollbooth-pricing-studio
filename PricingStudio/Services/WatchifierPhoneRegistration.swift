@@ -1,4 +1,3 @@
-import CryptoKit
 import DPYCAuthKit
 import Foundation
 import PricingStudioCore
@@ -38,7 +37,7 @@ enum WatchifierPhoneRegistrar {
                 baseURL: prefs.resolvedBridgeURL,
                 transport: URLSessionWatchifierTransport()
             ) { request in
-                try authorizationHeader(
+                try NIP98Authorization.header(
                     for: request,
                     privateKeyHex: privateKeyHex,
                     publicKeyHex: publicKeyHex
@@ -72,31 +71,5 @@ enum WatchifierPhoneRegistrar {
     private static func keyedPatronNpubs() -> [String] {
         let stored = (UserDefaults.standard.array(forKey: knownPatronNpubsKey) as? [String]) ?? []
         return stored.filter { KeychainService.loadNsec(forNpub: $0) != nil }
-    }
-
-    nonisolated private static func authorizationHeader(
-        for request: URLRequest,
-        privateKeyHex: String,
-        publicKeyHex: String
-    ) throws -> String {
-        let body = request.httpBody ?? Data()
-        let payload = SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
-        let tags = [
-            ["u", request.url?.absoluteString ?? ""],
-            ["method", (request.httpMethod ?? "GET").uppercased()],
-            ["payload", payload],
-            ["nonce", UUID().uuidString],
-        ]
-        let event = try NostrEvent.signed(
-            kind: .httpAuth,
-            content: "",
-            tags: tags,
-            privateKeyHex: privateKeyHex,
-            publicKeyHex: publicKeyHex
-        )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let data = try encoder.encode(event)
-        return "Nostr " + data.base64EncodedString()
     }
 }

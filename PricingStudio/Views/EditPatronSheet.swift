@@ -59,13 +59,7 @@ struct EditPatronSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let problem = publishProblem {
-                    Section {
-                        Label(problem, systemImage: "exclamationmark.triangle")
-                            .font(.callout)
-                            .foregroundStyle(.red)
-                    }
-                }
+                SaveProblemSection(problem: publishProblem)
                 Section {
                     Text(patron.npub)
                         .font(.callout)
@@ -242,16 +236,20 @@ struct EditPatronSheet: View {
         profileLoading = false
     }
 
-    /// One Save: persist the local Patron, then publish the kind-0 profile to
-    /// relays when a signing key is held, and close only once a relay accepted
-    /// it. When none did, the sheet stays open and says why, and Save tries again.
-    /// Website, about and Lightning address live only in the published profile.
+    /// One Save: persist the local Patron, register (or free) its
+    /// `@tollbooth-dpyc.org` name with tollbooth-relay, then publish the kind-0
+    /// profile to relays when a signing key is held, and close only once both
+    /// landed. When either fell short, the sheet stays open and says why, and
+    /// Save tries again. Website, about and Lightning address live only in the
+    /// published profile.
     private func save() {
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedNip05 = nip05.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedNsec = nsec.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedPicture = picture.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        let previousNpub = patron.npub
+        let previousNip05 = baseNip05.isEmpty ? nil : baseNip05
         viewModel.updatePatron(
             patron,
             displayName: trimmedName,
@@ -261,14 +259,10 @@ struct EditPatronSheet: View {
             context: modelContext
         )
 
-        baseNip05 = trimmedNip05
-
         // Capture the (possibly nsec-derived) npub AFTER the local save.
         let npub = patron.npub
-        guard KeychainService.loadNsec(forNpub: npub) != nil else {
-            dismiss()
-            return
-        }
+        let hasNsec = KeychainService.loadNsec(forNpub: npub) != nil
+        let vouchers = NostrProfileService.voucherNpubs(in: modelContext)
         let meta = NostrProfileMetadata(
             name: trimmedName, display_name: trimmedName, about: about,
             picture: trimmedPicture, nip05: trimmedNip05, website: website, lud16: lud16
@@ -277,8 +271,15 @@ struct EditPatronSheet: View {
         publishProblem = nil
         Task {
             do {
-                let results = try await NostrProfileService().publish(npub: npub, metadata: meta)
-                if let problem = ProfileFill.problem(results) {
+                try await NostrProfileService.registerNip05(
+                    npub: npub, previousNpub: previousNpub,
+                    previousNip05: previousNip05, nip05: trimmedNip05, vouchers: vouchers
+                )
+                // The relay now holds what the field says; a retry starts from here.
+                baseNip05 = trimmedNip05
+                if hasNsec, let problem = ProfileFill.problem(
+                    try await NostrProfileService().publish(npub: npub, metadata: meta)
+                ) {
                     publishProblem = problem
                 } else {
                     dismiss()
