@@ -1907,6 +1907,10 @@ actor MCPService {
     /// `MCPError.structuredError` via `throwIfSoftError` for the caller to
     /// surface; a healthy response with `overall_status == "exhausted"` is
     /// data, not an error.
+    ///
+    /// Unlike `network_vendor_spend`, this tool has no hourly snapshot cache
+    /// and no `force_refresh` argument — every call is a live read. Manual
+    /// Refresh and post-courier reloads simply call it again.
     func callNetworkPersistenceHealth(
         endpointURL: URL,
         authorityNpub: String

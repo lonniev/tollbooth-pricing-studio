@@ -37,8 +37,10 @@ import PackageDescription
 // vendor-edge filtering, Layer 1 + Layer 2 vendor-edge merge, topology
 // canvas zoom / fit-to-screen, Fleet Telemetry Bar aggregation, and Layer 2
 // vendor-spend snapshot decoding / operator-slug reconciliation,
-// and concurrent fleet vitals streaming so topology nodes light up as
-// each `service_status` read returns).
+// concurrent fleet vitals streaming so topology nodes light up as
+// each `service_status` read returns, and Authority read refresh policy
+// so a manual Refresh or courier delivery skips the hourly vendor-spend
+// cache while automatic polls honor it).
 // Mirrors the DPYCAuthKit local-package pattern.
 let package = Package(
     name: "PricingStudioCore",

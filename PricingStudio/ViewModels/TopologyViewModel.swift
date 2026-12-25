@@ -75,6 +75,8 @@ final class TopologyViewModel {
     private(set) var vendorSpend: VendorSpendSnapshot?
     /// Calm when the Authority wheel predates `network_vendor_spend`.
     private(set) var vendorSpendUnavailable = false
+    /// True while a user-initiated topology Refresh is in flight.
+    private(set) var isRefreshing = false
     private var pollGeneration = 0
     private var lastOperators: [Operator] = []
     private let vitalsSurvey = TopologyVitalsSurvey()
@@ -110,7 +112,15 @@ final class TopologyViewModel {
         pollGeneration += 1
         let generation = pollGeneration
         while !Task.isCancelled && generation == pollGeneration {
-            await refreshVitals(operators: operators, authorities: authorities)
+            // A courier delivery that landed while this canvas was off-screen
+            // still needs one cache-busting vendor-spend read. Later polls
+            // honor the Authority's hourly snapshot.
+            let forceVendorRefresh = AuthorityReadInvalidation.shared.consumePendingForceVendorRefresh()
+            await refreshVitals(
+                operators: operators,
+                authorities: authorities,
+                forceVendorRefresh: forceVendorRefresh
+            )
             try? await Task.sleep(for: .seconds(20))
         }
     }
@@ -181,7 +191,35 @@ final class TopologyViewModel {
     }
 
     func forceRefreshVendorSpend(authorities: [Authority]) async {
-        await refreshVendorSpend(authorities: authorities, forceRefresh: true)
+        await refreshVendorSpend(
+            authorities: authorities,
+            forceRefresh: AuthorityReadRefresh.forceRefresh(for: .manual)
+        )
+    }
+
+    /// User tapped Refresh on Network Topology. Rebuilds the tree and
+    /// re-reads vitals plus vendor spend with `force_refresh: true`.
+    func refreshFromUser(operators: [Operator], authorities: [Authority]) async {
+        isRefreshing = true
+        defer { isRefreshing = false }
+        AuthorityReadInvalidation.shared.clearPendingForceVendorRefresh()
+        await buildTopology(authorities: authorities, operators: operators)
+        await refreshVitals(
+            operators: operators,
+            authorities: authorities,
+            forceVendorRefresh: AuthorityReadRefresh.forceRefresh(for: .manual)
+        )
+    }
+
+    /// Secrets just landed (or were forgotten). Skip the hourly vendor-spend
+    /// cache so newly configured vendors stop showing `configured: false`.
+    func refreshAfterCredentialsChanged(operators: [Operator], authorities: [Authority]) async {
+        AuthorityReadInvalidation.shared.clearPendingForceVendorRefresh()
+        await refreshVitals(
+            operators: operators,
+            authorities: authorities,
+            forceVendorRefresh: AuthorityReadRefresh.forceRefresh(for: .credentialsChanged)
+        )
     }
 
     private func seedPreviewVitalsIfNeeded(operators: [Operator]) {

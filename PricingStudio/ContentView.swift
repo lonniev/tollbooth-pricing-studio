@@ -170,6 +170,9 @@ struct ContentView: View {
                         // empty — precisely the operator-delivering-its-own-secrets case,
                         // which left that flow with no way to reach the reply at all.
                         onOpenMessages: { openMessagesFor(params.mailboxNpub) },
+                        onReceived: {
+                            AuthorityReadInvalidation.shared.noteCredentialsChanged()
+                        },
                         onDismiss: { withAnimation { activeCourier = nil } }
                     )
                     .frame(width: 340)
@@ -195,6 +198,9 @@ struct ContentView: View {
                                 onOpenMessages: {
                                     activeCourier = nil
                                     openMessagesFor(params.mailboxNpub)
+                                },
+                                onReceived: {
+                                    AuthorityReadInvalidation.shared.noteCredentialsChanged()
                                 },
                                 onDismiss: { activeCourier = nil }
                             )

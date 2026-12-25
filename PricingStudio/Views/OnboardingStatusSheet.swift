@@ -57,6 +57,10 @@ struct OnboardingStatusSheet: View {
                         credentialService: status.credentialService ?? "",
                         missingSecrets: courierSecrets,
                         mode: courierMode,
+                        onReceived: {
+                            AuthorityReadInvalidation.shared.noteCredentialsChanged()
+                            Task { await loadStatus() }
+                        },
                         onDismiss: { showingCourierCard = false }
                     )
                     .frame(width: 340)
