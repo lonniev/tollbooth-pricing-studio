@@ -12,8 +12,12 @@ struct OperatorObservabilityPanel: View {
     var vendorSpend: VendorSpendSnapshot? = nil
     var vendorRow: VendorSpendRow? = nil
     var operatorSlug: String? = nil
+    var isAuthorityNode: Bool = false
+    var childOperatorSpend: [OperatorAttributedSpend] = []
+    var providingAuthorityName: String? = nil
     var onOpen: (() -> Void)? = nil
     var onClose: (() -> Void)? = nil
+    @State private var expandedOperatorSpendIds: Set<String> = []
 
     var body: some View {
         GeometryReader { geo in
@@ -32,7 +36,13 @@ struct OperatorObservabilityPanel: View {
                             alivenessCard
                             demandCard
                             vendorCard
-                            vendorBilledCard
+                            if isAuthorityNode {
+                                if !childOperatorSpend.isEmpty {
+                                    spendByOperatorCard
+                                }
+                            } else {
+                                vendorBilledCard
+                            }
                             moneyCard
                             controlsCard
                         }
@@ -120,21 +130,101 @@ struct OperatorObservabilityPanel: View {
     }
 
     private var vendorBilledCard: some View {
-        observabilityCard(title: "Vendor-billed") {
+        let consumption = VendorSpend.operatorAuthorityConsumption(
+            authorityName: providingAuthorityName,
+            slug: operatorSlug ?? vitals?.slug,
+            displayName: title,
+            snapshot: vendorSpend,
+            vitals: vitals
+        )
+        let cardTitle = providingAuthorityName == nil ? "Vendor-billed" : "Authority-provided"
+        return observabilityCard(title: cardTitle) {
+            if let authority = providingAuthorityName, !authority.isEmpty {
+                metricRow("Via", authority)
+            }
             if vendorSpend == nil {
                 Text("No snapshot")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                let rows = vendorSpend?.attributionRows(slug: operatorSlug ?? vitals?.slug, displayName: title) ?? []
-                metricRow("Daily", VendorSpend.formatUSD(rows.reduce(0) { $0 + $1.dailyUsd }))
-                if rows.isEmpty {
+                metricRow("Daily", VendorSpend.formatUSD(consumption.dailyUsd))
+                if consumption.vendors.isEmpty {
                     Text("No attribution")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(rows.prefix(4)) { row in
+                    ForEach(consumption.vendors.prefix(4)) { row in
                         metricRow(row.vendorName, VendorSpend.formatUSD(row.dailyUsd))
+                    }
+                }
+            }
+            if vitals?.selfSensing == true {
+                metricRow("Calls", compactCount(consumption.selfSensedCalls))
+                metricRow("Neon q", compactCount(consumption.neonQueries))
+                metricRow("LLM tok", compactCount(consumption.llmTokens))
+            }
+            if providingAuthorityName != nil {
+                Text("In Authority total")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private var spendByOperatorCard: some View {
+        observabilityCard(title: "Spend by operator") {
+            Text("Included in Authority total")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            ForEach(childOperatorSpend) { row in
+                Button {
+                    if expandedOperatorSpendIds.contains(row.id) {
+                        expandedOperatorSpendIds.remove(row.id)
+                    } else {
+                        expandedOperatorSpendIds.insert(row.id)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: expandedOperatorSpendIds.contains(row.id) ? "chevron.down" : "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 10)
+                        Text(row.displayName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 6)
+                        Text(VendorSpend.formatUSD(row.dailyUsd))
+                            .font(.caption.monospacedDigit().weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(row.displayName) \(VendorSpend.formatUSD(row.dailyUsd))")
+
+                if expandedOperatorSpendIds.contains(row.id) {
+                    if row.vendors.isEmpty {
+                        Text("No split")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 16)
+                    } else {
+                        ForEach(row.vendors) { vendor in
+                            HStack {
+                                Text(vendor.vendorName)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 6)
+                                Text(VendorSpend.formatUSD(vendor.dailyUsd))
+                                    .font(.caption2.monospacedDigit().weight(.medium))
+                                    .lineLimit(1)
+                            }
+                            .padding(.leading, 16)
+                        }
                     }
                 }
             }
@@ -290,8 +380,11 @@ struct OperatorObservabilityPanel: View {
 struct FleetTelemetryBar: View {
     let snapshot: FleetTelemetrySnapshot
     var vendorSpend: VendorSpendSnapshot? = nil
+    var alertOrigins: [FleetAlertOrigin] = []
+    var onAlertOriginSelected: ((FleetAlertOrigin) -> Void)? = nil
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var barWidth: CGFloat = 0
+    @State private var showAlertOrigins = false
 
     private var display: FleetSpendDisplay {
         VendorSpend.barDisplay(layer1: snapshot, layer2: vendorSpend)
@@ -448,7 +541,8 @@ struct FleetTelemetryBar: View {
     }
 
     private func tile(_ metric: FleetTelemetryMetric) -> some View {
-        VStack(spacing: 3) {
+        let alertsTappable = metric.id == "alerts" && snapshot.alertCount > 0 && onAlertOriginSelected != nil
+        let content = VStack(spacing: 3) {
             HStack(spacing: 3) {
                 if let symbol = metric.labelSymbol {
                     Image(systemName: symbol)
@@ -480,6 +574,71 @@ struct FleetTelemetryBar: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(metric.label) \(metric.value)")
+        .accessibilityAddTraits(alertsTappable ? .isButton : [])
+
+        return Group {
+            if alertsTappable {
+                Button(action: handleAlertsTap) {
+                    content
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showAlertOrigins, arrowEdge: .bottom) {
+                    alertOriginsPopover
+                }
+            } else {
+                content
+            }
+        }
+    }
+
+    private func handleAlertsTap() {
+        if alertOrigins.count == 1, let origin = alertOrigins.first {
+            onAlertOriginSelected?(origin)
+            return
+        }
+        if alertOrigins.count > 1 {
+            showAlertOrigins = true
+        }
+    }
+
+    private var alertOriginsPopover: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(alertOrigins) { origin in
+                Button {
+                    showAlertOrigins = false
+                    onAlertOriginSelected?(origin)
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(origin.label)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        HStack(spacing: 4) {
+                            ForEach(origin.reasons, id: \.self) { reason in
+                                Text(reason.rawValue)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.orange)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.orange.opacity(0.14), in: Capsule())
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if origin.id != alertOrigins.last?.id {
+                    Divider()
+                }
+            }
+        }
+        .frame(minWidth: 220)
+        .padding(.vertical, 4)
+        .presentationCompactAdaptation(.popover)
     }
 
     @ViewBuilder
