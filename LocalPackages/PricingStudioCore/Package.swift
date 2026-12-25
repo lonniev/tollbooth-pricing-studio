@@ -28,6 +28,7 @@ import PackageDescription
 // per-role model selection + request building (ModelRole / OpenRouterRequestBuilder,
 // issue #161), and Patron detail reload rules so switching sidebar Patrons
 // drops the previous Patron's invoices and NWC rows (PatronDetailReload),
+// Patron Active Grants decoding, fleet fan-out, and revoke batching,
 // and Agentic Pay payment_approval parsing, consent, NIP-47 pay_invoice,
 // consent drain / watermark rules, iPhone Watchifier registration, and
 // DPYC relay-registry cache / Secure Courier rendezvous inclusion

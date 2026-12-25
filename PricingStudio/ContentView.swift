@@ -15,6 +15,7 @@ struct ContentView: View {
     @State private var pricingVM = PricingViewModel()
     @State private var chatVM = ChatViewModel()
     @State private var patronAccountVM = PatronAccountViewModel()
+    @State private var patronGrantsVM = ActiveGrantsViewModel()
     @State private var assistantVM = AssistantViewModel()
     @State private var consultantVM = PricingConsultantViewModel()
     @State private var showingAssistant = false
@@ -669,6 +670,7 @@ struct ContentView: View {
             DetailTab(tab: .pricing, label: "📊 Account"),
             DetailTab(tab: .invoices, label: "🧾 Invoices"),
             DetailTab(tab: .nostrNWCs, label: "💳 Nostr NWCs"),
+            DetailTab(tab: .activeGrants, label: "🔑 Grants"),
             DetailTab(tab: .messages, label: messagesLabel(npub: patron.npub)),
         ]
     }
@@ -791,6 +793,8 @@ struct ContentView: View {
                 EmptyView()
             case .nostrNWCs:
                 EmptyView()
+            case .activeGrants:
+                EmptyView()
             }
         }
     }
@@ -880,6 +884,8 @@ struct ContentView: View {
                 }
             case .nostrNWCs:
                 EmptyView()
+            case .activeGrants:
+                EmptyView()
             }
         }
     }
@@ -913,6 +919,9 @@ struct ContentView: View {
                 .id(PatronDetailReload.viewIdentity(patronNpub: role.npub))
             case .nostrNWCs:
                 PatronNWCPane(patronNpub: patron.npub)
+            case .activeGrants:
+                ActiveGrantsView(patron: patron, grantsVM: patronGrantsVM)
+                    .id(PatronDetailReload.viewIdentity(patronNpub: patron.npub))
             case .messages:
                 if identity.hasNsec {
                     ChatView(chatVM: chatVM)

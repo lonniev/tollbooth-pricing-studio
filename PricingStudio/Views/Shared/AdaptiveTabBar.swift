@@ -12,7 +12,7 @@ struct DetailTab: Equatable, Identifiable {
 /// Format-appropriate tab selector for the actor-detail pane.
 ///
 /// The three actor details (Authority/Operator/Patron) each expose 3–6 tabs.
-/// Patron uses four: Account, Invoices, Nostr NWCs, and Messages.
+/// Patron uses five: Account, Invoices, Nostr NWCs, Grants, and Messages.
 /// A `.segmented` Picker is right on the wide iPad detail column but overflows
 /// and clips on a portrait phone. Same tab data, two renderings:
 ///   • regular width → the familiar segmented control
