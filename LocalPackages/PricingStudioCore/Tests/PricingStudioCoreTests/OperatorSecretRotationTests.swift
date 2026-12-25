@@ -129,6 +129,74 @@ final class OperatorSecretRotationTests: XCTestCase {
         XCTAssertFalse(plan.canBegin)
     }
 
+    func testSingleFieldSetPlansDeliverForJustThatKey() {
+        let plan = OperatorSecretRotation.planSingleSet(fieldKey: "openrouter_api_key")
+        XCTAssertEqual(plan.mode, .deliver)
+        XCTAssertEqual(plan.buttonLabel, "Set")
+        XCTAssertEqual(plan.selectedKeys, ["openrouter_api_key"])
+        XCTAssertTrue(plan.canBegin)
+        XCTAssertEqual(
+            OperatorSecretRotation.courierSecretLabels(for: plan),
+            ["Openrouter Api Key"]
+        )
+    }
+
+    func testSingleFieldSetOfEmptyKeyCannotBegin() {
+        let plan = OperatorSecretRotation.planSingleSet(fieldKey: "  ")
+        XCTAssertEqual(plan.selectedKeys, [])
+        XCTAssertFalse(plan.canBegin)
+    }
+
+    // MARK: - Per-row Set vs Rotate eligibility
+
+    func testConfiguredSecretRowOffersRotate() {
+        XCTAssertEqual(
+            OperatorSecretRotation.rowAction(isConfigured: true, category: "secret"),
+            .rotate
+        )
+        XCTAssertEqual(
+            OperatorSecretRotation.rowAction(isConfigured: true, category: ""),
+            .rotate
+        )
+    }
+
+    func testUnsetRequiredAndOptionalSecretRowsOfferSet() {
+        XCTAssertEqual(
+            OperatorSecretRotation.rowAction(isConfigured: false, category: "secret"),
+            .set
+        )
+        XCTAssertEqual(
+            OperatorSecretRotation.rowAction(isConfigured: false, category: ""),
+            .set
+        )
+    }
+
+    func testNonCourieredFieldsHaveNoInlineAction() {
+        // neon_database_url is provisioned, not couriered — Rotate is omitted
+        // today, and Set must stay omitted the same way.
+        XCTAssertNil(OperatorSecretRotation.rowAction(isConfigured: true, category: "persistence"))
+        XCTAssertNil(OperatorSecretRotation.rowAction(isConfigured: false, category: "persistence"))
+        XCTAssertNil(OperatorSecretRotation.rowAction(isConfigured: true, category: "authority"))
+        XCTAssertNil(OperatorSecretRotation.rowAction(isConfigured: false, category: "identity"))
+        XCTAssertFalse(OperatorSecretRotation.allowsInlineAction(category: "persistence"))
+        XCTAssertTrue(OperatorSecretRotation.allowsInlineAction(category: "secret"))
+    }
+
+    func testSingleFieldSheetCopyDistinguishesSetFromRotate() {
+        XCTAssertEqual(OperatorSecretRotation.singleFieldSheetTitle(action: .set), "Set Secret")
+        XCTAssertEqual(OperatorSecretRotation.singleFieldSheetTitle(action: .rotate), "Rotate Secret")
+        XCTAssertEqual(
+            OperatorSecretRotation.singleFieldConfirmLabel(action: .set, fieldKey: "openrouter_api_key"),
+            "Set Openrouter Api Key"
+        )
+        XCTAssertEqual(
+            OperatorSecretRotation.singleFieldConfirmLabel(action: .rotate, fieldKey: "btcpay_api_key"),
+            "Rotate Btcpay Api Key"
+        )
+        XCTAssertEqual(OperatorSecretRotation.singleFieldSavingLabel(action: .set), "Setting…")
+        XCTAssertEqual(OperatorSecretRotation.singleFieldSavingLabel(action: .rotate), "Rotating…")
+    }
+
     // MARK: - Non-secret fields stay out of the courier
 
     func testNonSecretConfiguredFieldsAreNotRotateCandidates() {

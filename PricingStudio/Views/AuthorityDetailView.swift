@@ -21,8 +21,8 @@ struct AuthorityDetailView: View {
     /// accidental send does nothing (issue #153).
     @State private var rotateSelection: Set<String> = []
     @State private var showingRotatePicker = false
-    /// Per-row Rotate target — opens `RotateCredentialSheet` for one field.
-    @State private var rotatingFieldKey: String?
+    /// Per-row Set/Rotate target — opens `RotateCredentialSheet` for one field.
+    @State private var credentialFieldAction: OperatorSecretRotation.CredentialFieldTarget?
     @State private var adoptionsVM = PendingAdoptionsViewModel()
     @State private var rejectingRequest: MCPService.OperatorRequest?
     @State private var rejectReason = ""
@@ -58,9 +58,10 @@ struct AuthorityDetailView: View {
         case MCPError.capabilityUnavailable(_, let detail):
             return .unavailable(detail)
         case MCPError.structuredError(let code, let message, _):
-            return .error(message.isEmpty ? code : message)
+            let raw = message.isEmpty ? code : message
+            return .error(NeonErrorCopy.display(raw))
         default:
-            return .error(error.localizedDescription)
+            return .error(NeonErrorCopy.display(error.localizedDescription))
         }
     }
 
@@ -350,22 +351,16 @@ struct AuthorityDetailView: View {
                             .foregroundStyle(.green)
                         Text(fieldLabel(field.field))
                             .font(.caption2)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
                         // Per-row Rotate: a healthy operator can correct one
                         // wrong secret without wiping the rest (issue #153).
                         // Prefers update_operator_credential; courier is fallback.
-                        if field.category == "secret" || field.category.isEmpty,
-                           authority.mcpEndpointURL != nil {
-                            Button {
-                                rotatingFieldKey = field.field
-                            } label: {
-                                Text("Rotate")
-                                    .font(.caption2.bold())
-                            }
-                            .buttonStyle(.borderless)
-                            .tint(.orange)
-                            .accessibilityIdentifier("operatorSecretRotate_\(field.field)")
-                        }
+                        inlineSecretActionButton(
+                            field: field.field,
+                            category: field.category,
+                            isConfigured: true
+                        )
                     }
                 }
 
@@ -377,6 +372,13 @@ struct AuthorityDetailView: View {
                         Text(fieldLabel(field.field))
                             .font(.caption2)
                             .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        inlineSecretActionButton(
+                            field: field.field,
+                            category: field.category,
+                            isConfigured: false
+                        )
                     }
                 }
 
@@ -388,6 +390,13 @@ struct AuthorityDetailView: View {
                         Text("\(fieldLabel(field.field)) (optional)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        inlineSecretActionButton(
+                            field: field.field,
+                            category: field.category,
+                            isConfigured: false
+                        )
                     }
                 }
 
@@ -541,21 +550,22 @@ struct AuthorityDetailView: View {
             Text("This removes the vaulted credentials. Re-deliver via Secure Courier to restore.")
         }
         .sheet(isPresented: Binding(
-            get: { rotatingFieldKey != nil },
-            set: { if !$0 { rotatingFieldKey = nil } }
+            get: { credentialFieldAction != nil },
+            set: { if !$0 { credentialFieldAction = nil } }
         )) {
-            if let key = rotatingFieldKey,
+            if let target = credentialFieldAction,
                let endpoint = authority.mcpEndpointURL,
                let url = URL(string: endpoint) {
                 RotateCredentialSheet(
-                    fieldKey: key,
+                    fieldKey: target.key,
+                    action: target.action,
                     operatorName: authority.displayName,
                     operatorNpub: authority.npub,
                     endpointURL: url,
                     credentialService: onboardingStatus?.credentialService ?? "",
                     onRequestCourier: onRequestCourier,
                     onFinished: {
-                        rotatingFieldKey = nil
+                        credentialFieldAction = nil
                         Task { await loadAuthorityOnboardingStatus() }
                     }
                 )
@@ -667,6 +677,34 @@ struct AuthorityDetailView: View {
 
     private func fieldLabel(_ field: String) -> String {
         OperatorSecretRotation.fieldLabel(field)
+    }
+
+    /// Inline Rotate (configured) or Set (unset) on a couriered secret row.
+    /// Non-secret / read-only fields stay without a per-row control.
+    @ViewBuilder
+    private func inlineSecretActionButton(
+        field: String,
+        category: String,
+        isConfigured: Bool
+    ) -> some View {
+        if let action = OperatorSecretRotation.rowAction(
+            isConfigured: isConfigured,
+            category: category
+        ), authority.mcpEndpointURL != nil {
+            Button {
+                credentialFieldAction = OperatorSecretRotation.CredentialFieldTarget(key: field, action: action)
+            } label: {
+                Text(action == .set ? "Set" : "Rotate")
+                    .font(.caption2.bold())
+            }
+            .buttonStyle(.borderless)
+            .tint(.orange)
+            .accessibilityIdentifier(
+                action == .set
+                    ? "operatorSecretSet_\(field)"
+                    : "operatorSecretRotate_\(field)"
+            )
+        }
     }
 
     // MARK: - Pending Requests (deferred-courtship owner queue)
@@ -908,14 +946,18 @@ struct AuthorityDetailView: View {
                 case .unavailable(let msg):
                     // Capability gap, not a fault: calm and grey, no Retry —
                     // the same idiom as an unconfigured Neon control plane.
-                    Label(msg, systemImage: "gauge.badge.minus")
+                    Label(NeonErrorCopy.display(msg), systemImage: "gauge.badge.minus")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 case .error(let msg):
                     VStack(alignment: .leading, spacing: 6) {
-                        Label(msg, systemImage: "exclamationmark.triangle.fill")
+                        Label(NeonErrorCopy.display(msg), systemImage: "exclamationmark.triangle.fill")
                             .font(.caption)
                             .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         Button("Retry") { Task { await loadPersistenceHealth() } }
                             .font(.caption)
                     }
@@ -955,11 +997,13 @@ struct AuthorityDetailView: View {
             Label(
                 health.ownStore.detail.isEmpty
                     ? "Own store: \(health.ownStore.status)"
-                    : health.ownStore.detail,
+                    : NeonErrorCopy.display(health.ownStore.detail),
                 systemImage: "exclamationmark.circle"
             )
             .font(.caption)
             .foregroundStyle(.orange)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
 
         // Neon control-plane block.
@@ -971,6 +1015,8 @@ struct AuthorityDetailView: View {
                 )
                 .font(.caption)
                 .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 // Turn the dead-end hint into an action: deliver BOTH Neon secrets
                 // (organization id + org-scoped API key) through the SAME Secure
@@ -997,9 +1043,10 @@ struct AuthorityDetailView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else if let err = health.neonApi.error {
-            Label(err, systemImage: "externaldrive.badge.exclamationmark")
+            Label(NeonErrorCopy.display(err), systemImage: "externaldrive.badge.exclamationmark")
                 .font(.caption)
                 .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else if health.neonApi.projects.isEmpty {
             Text("No Neon projects reported.")
@@ -1011,9 +1058,10 @@ struct AuthorityDetailView: View {
                 neonProjectRow(project)
             }
             if let note = health.neonApi.usageNote, !note.isEmpty {
-                Text(note)
+                Text(NeonErrorCopy.display(note))
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 2)
             }

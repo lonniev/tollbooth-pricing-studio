@@ -134,6 +134,81 @@ public enum OperatorSecretRotation {
         )
     }
 
+    /// Convenience: plan a single-field deliver (per-row Set control).
+    /// Unlike bulk Deliver, only this one unset field goes into the courier
+    /// template so the steward can fill optional vendor-spend keys one at a time.
+    public static func planSingleSet(fieldKey: String) -> Plan {
+        let key = fieldKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let field = Field(key: key, category: "secret", isConfigured: false)
+        return Plan(
+            mode: .deliver,
+            candidates: key.isEmpty ? [] : [field],
+            selectedKeys: key.isEmpty ? [] : [key],
+            buttonLabel: "Set",
+            canBegin: !key.isEmpty
+        )
+    }
+
+    /// Inline action on one Operator Secrets row. `Rotate` rewrites a vaulted
+    /// secret; `Set` delivers a still-empty one. Non-couriered fields (category
+    /// other than `secret` / empty) get no per-row control — the same gate the
+    /// existing Rotate button already uses.
+    public enum RowAction: String, Equatable, Sendable {
+        case rotate
+        case set
+    }
+
+    /// One Operator Secrets row the steward tapped Set or Rotate on.
+    public struct CredentialFieldTarget: Equatable, Sendable {
+        public let key: String
+        public let action: RowAction
+
+        public init(key: String, action: RowAction) {
+            self.key = key
+            self.action = action
+        }
+    }
+
+    /// Whether a credential row may show an inline Set/Rotate control.
+    /// Mirrors the Rotate button: vault secrets only. Read-only / non-couriered
+    /// fields such as `neon_database_url` stay without a per-row action.
+    public static func allowsInlineAction(category: String) -> Bool {
+        let cat = category.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return cat.isEmpty || cat == "secret"
+    }
+
+    /// Per-row action for a configured or unset credential, or `nil` when the
+    /// field is not a couriered secret.
+    public static func rowAction(isConfigured: Bool, category: String) -> RowAction? {
+        guard allowsInlineAction(category: category) else { return nil }
+        return isConfigured ? .rotate : .set
+    }
+
+    /// Sheet title for the single-field credential editor.
+    public static func singleFieldSheetTitle(action: RowAction) -> String {
+        switch action {
+        case .rotate: return "Rotate Secret"
+        case .set: return "Set Secret"
+        }
+    }
+
+    /// Confirm-button copy: "Rotate Btcpay Api Key" / "Set Openrouter Api Key".
+    public static func singleFieldConfirmLabel(action: RowAction, fieldKey: String) -> String {
+        let label = fieldLabel(fieldKey)
+        switch action {
+        case .rotate: return "Rotate \(label)"
+        case .set: return "Set \(label)"
+        }
+    }
+
+    /// In-progress confirm-button copy while the wheel writes the field.
+    public static func singleFieldSavingLabel(action: RowAction) -> String {
+        switch action {
+        case .rotate: return "Rotating…"
+        case .set: return "Setting…"
+        }
+    }
+
     // MARK: - Display
 
     /// Humanize a wire field key: `btcpay_api_key` → `Btcpay Api Key`.

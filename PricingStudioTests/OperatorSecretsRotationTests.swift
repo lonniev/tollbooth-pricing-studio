@@ -164,4 +164,24 @@ final class OperatorSecretsRotationTests: XCTestCase {
         let plan = AuthorityDetailView.secretPlan(for: st)
         XCTAssertEqual(plan.candidates.map(\.key), ["btcpay_api_key"])
     }
+
+    /// Per-row Set is offered on required and optional unset secrets, and
+    /// withheld from non-couriered fields the same way Rotate already is.
+    func testInlineSetEligibilityMirrorsRotateGate() {
+        XCTAssertEqual(
+            OperatorSecretRotation.rowAction(isConfigured: false, category: "secret"),
+            .set
+        )
+        XCTAssertEqual(
+            OperatorSecretRotation.rowAction(isConfigured: true, category: "secret"),
+            .rotate
+        )
+        XCTAssertNil(
+            OperatorSecretRotation.rowAction(isConfigured: false, category: "persistence")
+        )
+        let plan = OperatorSecretRotation.planSingleSet(fieldKey: "cloudflare_api_token")
+        XCTAssertEqual(plan.mode, .deliver)
+        XCTAssertEqual(plan.selectedKeys, ["cloudflare_api_token"])
+        XCTAssertEqual(plan.buttonLabel, "Set")
+    }
 }
