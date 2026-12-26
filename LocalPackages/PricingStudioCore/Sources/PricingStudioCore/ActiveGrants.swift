@@ -244,16 +244,22 @@ public enum ActiveGrantsDecoder {
         forKey key: K
     ) -> Int? {
         if let value = try? container.decodeIfPresent(Int.self, forKey: key) {
-            return value
+            return knownEpoch(value)
         }
         if let value = try? container.decodeIfPresent(Double.self, forKey: key) {
-            return Int(value)
+            return knownEpoch(Int(value))
         }
         if let text = try? container.decodeIfPresent(String.self, forKey: key),
            let value = Int(text) {
-            return value
+            return knownEpoch(value)
         }
         return nil
+    }
+
+    /// Pre-0.146.0 holder grants were backfilled with `granted_at = 0`.
+    /// Non-positive epochs are sentinels for unknown, not Unix epoch dates.
+    private static func knownEpoch(_ value: Int) -> Int? {
+        value > 0 ? value : nil
     }
 
     private static func decode<T: Decodable>(_ type: T.Type, from data: Data) -> T? {

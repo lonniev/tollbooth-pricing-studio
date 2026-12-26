@@ -33,13 +33,16 @@ public enum ActiveGrantsPresentation {
         return shortNpub(npub)
     }
 
+    /// Compact `Granted` / `Expires` stamp. Missing or non-positive epochs
+    /// (including the pre-0.146.0 `granted_at = 0` backfill) are unknown and
+    /// omitted. Expiry status is appended only for expiration captions.
     public static func epochCaption(_ epoch: Int?, prefix: String, now: Date = Date()) -> String? {
-        guard let epoch else { return nil }
+        guard let epoch, epoch > 0 else { return nil }
         let date = Date(timeIntervalSince1970: TimeInterval(epoch))
         let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d, HH:mm"
+        formatter.dateFormat = "MMM d, yyyy, HH:mm"
         let stamp = formatter.string(from: date)
-        if date < now {
+        if prefix == "Expires", date < now {
             return "\(prefix) \(stamp) · expired"
         }
         return "\(prefix) \(stamp)"
