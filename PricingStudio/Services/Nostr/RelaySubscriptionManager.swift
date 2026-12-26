@@ -132,9 +132,15 @@ final class RelaySubscriptionManager {
             eventTasks.removeValue(forKey: url)
         }
 
-        // Add new
+        // Add new, and open every subscribed npub's filters on it. A fresh
+        // connection has no stored subscriptions to replay, so without this a
+        // relay that joined the set after launch (a newly promoted primary,
+        // say) delivered nothing until relaunch.
         for url in desired.subtracting(current) {
             connectRelay(url)
+            for (npub, keys) in npubKeys {
+                subscribeNpubOnRelay(npub: npub, pubkeyHex: keys.pubkeyHex, relayURL: url)
+            }
         }
     }
 

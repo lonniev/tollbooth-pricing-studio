@@ -1,3 +1,4 @@
+import PricingStudioCore
 import SwiftUI
 
 /// Messaging layout. Regular width is two columns — conversation list beside
@@ -9,6 +10,9 @@ struct ChatView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showingCompose = false
     @State private var showingFontPicker = false
+    /// Last `inboxRevision` this tab acted on, so a heartbeat that carried no
+    /// DM does not re-read the relays.
+    @State private var handledInboxRevision = DMPollingService.shared.inboxRevision
 
     private let polling = DMPollingService.shared
     private var isCompact: Bool { sizeClass == .compact }
@@ -60,14 +64,28 @@ struct ChatView: View {
             if let npub = chatVM.currentIdentity?.npub {
                 polling.markRead(npub: npub)
             }
+            handledInboxRevision = polling.inboxRevision
         }
         .onChange(of: polling.lastPollAt) {
-            // Auto-refresh conversations when polling detects new messages
-            if let npub = chatVM.currentIdentity?.npub,
-               (polling.unreadCounts[npub] ?? 0) > 0 {
+            // Auto-refresh conversations when polling detects new messages.
+            // Unread alone missed silent backfill — a DM already on the relay
+            // when a newly keyed identity's subscription opened never bumps
+            // unread, so the open tab stayed blank until relaunch.
+            guard let npub = chatVM.currentIdentity?.npub else { return }
+            let unread = polling.unreadCounts[npub] ?? 0
+            let inboxChanged = polling.inboxRevision != handledInboxRevision
+            handledInboxRevision = polling.inboxRevision
+            guard MessagesRefreshPolicy.shouldRefreshOnHeartbeat(
+                unreadCount: unread, inboxChanged: inboxChanged
+            ) else { return }
+            if unread > 0 {
                 polling.markRead(npub: npub)
-                Task { await chatVM.refreshConversations() }
             }
+            Task { await chatVM.refreshConversations() }
+        }
+        .onChange(of: chatVM.reloadRequests) {
+            handledInboxRevision = polling.inboxRevision
+            Task { await chatVM.refreshConversations() }
         }
         .onChange(of: chatVM.selectedConversationId) {
             // Clear badge immediately when user selects a conversation

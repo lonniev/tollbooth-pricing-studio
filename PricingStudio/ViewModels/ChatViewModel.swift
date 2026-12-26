@@ -198,7 +198,17 @@ final class ChatViewModel {
     /// Switch the chat identity. Cancels pending work and resets state.
     /// Auto-loads conversations if the identity has an nsec and cache is fresh.
     func switchIdentity(to identity: ChatIdentity?) {
-        guard identity?.npub != currentIdentity?.npub else { return }
+        guard identity?.npub != currentIdentity?.npub else {
+            // Same identity again: the Messages tab came back into view, or
+            // Open Messages was tapped while it was already showing. Returning
+            // without a read left a list that loaded before the DM arrived
+            // blank until relaunch. Re-read quietly; injected messages survive
+            // because the load merges.
+            if let identity, MessagesRefreshPolicy.shouldReloadOnReselect(hasNsec: identity.hasNsec) {
+                Task { await refreshConversations() }
+            }
+            return
+        }
         currentIdentity = identity
         conversations = []
         selectedConversationId = nil
@@ -235,9 +245,14 @@ final class ChatViewModel {
             return
         }
 
-        // Check cache first
+        // Check cache first. An empty cached list never answers: it is what a
+        // fetch that finished before the DM landed leaves behind.
         if let cached = conversationCache[identity.npub],
-           Date().timeIntervalSince(cached.fetchedAt) < Self.cacheDuration {
+           MessagesRefreshPolicy.cacheCanAnswerLoad(
+               cachedConversationCount: cached.conversations.count,
+               age: Date().timeIntervalSince(cached.fetchedAt),
+               cacheDuration: Self.cacheDuration
+           ) {
             conversations = cached.conversations
             state = .loaded
             return
@@ -308,6 +323,12 @@ final class ChatViewModel {
             logger.error("DM fetch failed: \(msg)")
         }
     }
+
+    /// Bumped by `requestReload()`; the visible `ChatView` re-reads when it changes.
+    private(set) var reloadRequests: Int = 0
+
+    /// Ask the visible Messages tab to re-read its conversations from the relays.
+    func requestReload() { reloadRequests += 1 }
 
     /// Force refresh — bypasses cache. Silent when subscriptions are active.
     func refreshConversations() async {
