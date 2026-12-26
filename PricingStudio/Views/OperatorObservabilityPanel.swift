@@ -12,6 +12,10 @@ struct OperatorObservabilityPanel: View {
     var vendorSpend: VendorSpendSnapshot? = nil
     var vendorRow: VendorSpendRow? = nil
     var horizonVendorStatus: HorizonVendorInspectorStatus? = nil
+    var horizonMatches: [HorizonOperatorMatch] = []
+    var operatorDisplayNames: [String: String] = [:]
+    var billedHorizonUsdByOperatorId: [String: Double] = [:]
+    var horizonInspectorEpoch: Int = 0
     var operatorSlug: String? = nil
     var isAuthorityNode: Bool = false
     var childOperatorSpend: [OperatorAttributedSpend] = []
@@ -22,6 +26,9 @@ struct OperatorObservabilityPanel: View {
     @State private var horizonSnapshot: HorizonTargetSnapshot?
     @State private var horizonStatus: String?
     @State private var horizonLoading = false
+    @State private var horizonAccount: HorizonAccountSnapshot?
+    @State private var horizonFleet: HorizonFleetRollup?
+    @State private var horizonVendorLoading = false
 
     var body: some View {
         GeometryReader { geo in
@@ -35,6 +42,11 @@ struct OperatorObservabilityPanel: View {
                     ) {
                         if vendorRow != nil {
                             vendorSpendCard
+                            if horizonVendorStatus != nil {
+                                horizonVendorAccountCard
+                                horizonVendorUsageCard
+                                horizonVendorToolsCard
+                            }
                             vendorAttributionCard
                             if horizonVendorStatus != nil {
                                 horizonVendorCatalogCard
@@ -67,11 +79,13 @@ struct OperatorObservabilityPanel: View {
         .background(Color(.systemGroupedBackground))
         .task(id: horizonTaskID) {
             await loadHorizonSnapshot()
+            await loadHorizonVendorInspector()
         }
     }
 
     private var horizonTaskID: String {
-        "\(endpointURL ?? "")|\(HorizonMetricsService.isConfigured)"
+        let matchIds = horizonMatches.map(\.operatorId).joined(separator: ",")
+        return "\(endpointURL ?? "")|\(HorizonMetricsService.isConfigured)|\(horizonInspectorEpoch)|\(matchIds)"
     }
 
     private func columnCount(for width: CGFloat) -> Int {
@@ -313,12 +327,212 @@ struct OperatorObservabilityPanel: View {
 
     private var vendorAttributionCard: some View {
         observabilityCard(title: "By operator") {
-            if let row = vendorRow, !row.byOperator.isEmpty {
+            if horizonVendorStatus != nil, let fleet = horizonFleet, !fleet.operators.isEmpty {
+                ForEach(fleet.operators) { row in
+                    horizonOperatorSplitRow(row)
+                }
+                if let reported = fleet.reportedSummary {
+                    Text(reported)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } else if horizonVendorStatus != nil, horizonVendorLoading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading split…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else if let row = vendorRow, !row.byOperator.isEmpty {
                 ForEach(row.byOperator.keys.sorted(), id: \.self) { slug in
                     metricRow(slug, VendorSpend.formatUSD(row.byOperator[slug] ?? 0))
                 }
             } else {
                 Text(vendorRow?.isOK == true ? "No split" : "—")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func horizonOperatorSplitRow(_ row: HorizonOperatorRollupRow) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(row.displayName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                if let billed = row.billedUsd {
+                    Text(VendorSpend.formatUSD(billed))
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .lineLimit(1)
+                }
+                Text(row.loadFailed || row.usageMissing ? "—" : "\(HorizonMetricsPresentation.compactCount(row.calls))×")
+                    .font(.caption.monospacedDigit().weight(.medium))
+                    .lineLimit(1)
+            }
+            HStack(spacing: 6) {
+                if row.loadFailed {
+                    Text("Unavailable")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else {
+                    if row.errorRate > 0 {
+                        Text(HorizonMetricsPresentation.errorRatePercent(row.errorRate))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.orange)
+                            .lineLimit(1)
+                    }
+                    if let p95 = row.p95Ms {
+                        Text(HorizonMetricsPresentation.p95Latency(p95))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    Text(HorizonMetricsPresentation.deploymentStatusLabel(row.deploymentStatus))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(horizonToneColor(HorizonMetricsPresentation.deploymentStatusTone(row.deploymentStatus)))
+                        .lineLimit(1)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(horizonOperatorSplitAccessibility(row))
+    }
+
+    private func horizonOperatorSplitAccessibility(_ row: HorizonOperatorRollupRow) -> String {
+        var parts = [row.displayName]
+        if let billed = row.billedUsd {
+            parts.append(VendorSpend.formatUSD(billed))
+        }
+        if row.loadFailed {
+            parts.append("Unavailable")
+        } else {
+            parts.append("\(row.calls) calls")
+            if row.errorRate > 0 {
+                parts.append(HorizonMetricsPresentation.errorRatePercent(row.errorRate))
+            }
+            if let p95 = row.p95Ms {
+                parts.append(HorizonMetricsPresentation.p95Latency(p95))
+            }
+            parts.append(HorizonMetricsPresentation.deploymentStatusLabel(row.deploymentStatus))
+        }
+        return parts.joined(separator: " ")
+    }
+
+    @ViewBuilder
+    private var horizonVendorAccountCard: some View {
+        observabilityCard(title: "Account") {
+            if horizonVendorLoading && horizonAccount == nil {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading billing…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else if let account = horizonAccount {
+                let presentation = HorizonAccountPresenter.present(account)
+                metricRow("Plan", presentation.planLabel)
+                metricRow("Status", presentation.statusLabel)
+                metricRow("Period", presentation.periodLabel, wrapValue: true)
+                metricRow("Renews", presentation.renewalLabel)
+                metricRow("Invoice", presentation.invoiceTotalLabel)
+                if presentation.invoiceStatusLabel != "—" {
+                    metricRow("Bill", presentation.invoiceStatusLabel)
+                }
+                if let message = presentation.subscriptionMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let message = presentation.invoiceMessage, message != presentation.subscriptionMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else if horizonVendorStatus?.connected != true {
+                Text(horizonVendorStatus?.statusMessage ?? "Connect Horizon to read billing.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("No organization to bill.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var horizonVendorUsageCard: some View {
+        observabilityCard(title: "Fleet usage") {
+            if horizonVendorLoading && horizonFleet == nil {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading fleet usage…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else if let fleet = horizonFleet {
+                metricRow("Calls", HorizonMetricsPresentation.compactCount(fleet.totalCalls))
+                metricRow("Errors", HorizonMetricsPresentation.compactCount(fleet.totalErrors))
+                metricRow("Error rate", HorizonMetricsPresentation.errorRatePercent(fleet.errorRate))
+                metricRow("p95 max", fleet.worstP95Ms.map(HorizonMetricsPresentation.p95Latency) ?? "—")
+                metricRow("Live", fleet.liveSummary)
+                if fleet.unhealthyTargetCount > 0 {
+                    metricRow("Failed", "\(fleet.unhealthyTargetCount)")
+                }
+                metricRow("Window", fleet.windowLabel)
+                if let reported = fleet.reportedSummary {
+                    Text(reported)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if let fetchedAt = fleet.fetchedAt {
+                    Text(HorizonMetricsPresentation.timestampLabel(fetchedAt))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            } else if horizonMatches.isEmpty {
+                Text("No matched operators.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("No fleet usage yet.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var horizonVendorToolsCard: some View {
+        observabilityCard(title: "Top tools") {
+            if let fleet = horizonFleet {
+                if fleet.topTools.isEmpty {
+                    Text("No tool calls")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(fleet.topTools) { tool in
+                        metricRow(tool.name, "\(HorizonMetricsPresentation.compactCount(tool.calls))×")
+                    }
+                }
+            } else if horizonVendorLoading {
+                Text("Loading tools…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("—")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -497,6 +711,38 @@ struct OperatorObservabilityPanel: View {
         }
     }
 
+    private func loadHorizonVendorInspector() async {
+        horizonAccount = nil
+        horizonFleet = nil
+        guard horizonVendorStatus != nil else { return }
+        guard HorizonMetricsService.isConfigured else { return }
+        guard horizonVendorStatus?.connected == true else { return }
+        horizonVendorLoading = true
+        defer { horizonVendorLoading = false }
+
+        if let organizationId = horizonVendorStatus?.organizationId, !organizationId.isEmpty {
+            let account = await HorizonMetricsService.accountBilling(
+                organizationId: organizationId,
+                force: false
+            )
+            guard !Task.isCancelled else { return }
+            horizonAccount = account
+        }
+
+        guard !horizonMatches.isEmpty else {
+            horizonFleet = HorizonFleetAggregator.rollup(results: [])
+            return
+        }
+        let results = await HorizonMetricsService.fleetSnapshots(
+            matches: horizonMatches,
+            displayNames: operatorDisplayNames,
+            billedUsdByOperatorId: billedHorizonUsdByOperatorId,
+            force: false
+        )
+        guard !Task.isCancelled else { return }
+        horizonFleet = HorizonFleetAggregator.rollup(results: results)
+    }
+
     private func loadHorizonSnapshot() async {
         horizonSnapshot = nil
         horizonStatus = nil
@@ -541,8 +787,8 @@ struct OperatorObservabilityPanel: View {
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
     }
 
-    private func metricRow(_ label: String, _ value: String) -> some View {
-        HStack {
+    private func metricRow(_ label: String, _ value: String, wrapValue: Bool = false) -> some View {
+        HStack(alignment: wrapValue ? .firstTextBaseline : .center) {
             Text(label)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -550,7 +796,9 @@ struct OperatorObservabilityPanel: View {
             Spacer(minLength: 6)
             Text(value)
                 .font(.caption.monospacedDigit().weight(.medium))
-                .lineLimit(1)
+                .multilineTextAlignment(.trailing)
+                .lineLimit(wrapValue ? 2 : 1)
+                .minimumScaleFactor(wrapValue ? 1 : 0.8)
         }
     }
 

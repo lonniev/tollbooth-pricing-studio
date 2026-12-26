@@ -274,6 +274,30 @@ final class HorizonTopologyTests: XCTestCase {
         )
     }
 
+    func testInspectorStatusCarriesBillingOrganizationFromMatches() {
+        let catalog = makeCatalog()
+        let matches = HorizonTopology.matches(
+            operators: [
+                HorizonTopologyOperator(id: "npub-ex", endpointURL: "https://excalibur.fastmcp.app/mcp")
+            ],
+            catalog: catalog
+        )
+        let status = HorizonTopology.inspectorStatus(
+            catalogResolved: true,
+            catalog: catalog,
+            matchCount: matches.count,
+            failureMessage: nil,
+            matches: matches
+        )
+        XCTAssertTrue(status.connected)
+        XCTAssertEqual(status.organizationId, "org-1")
+        XCTAssertEqual(status.matchedOperatorCount, 1)
+        XCTAssertEqual(
+            HorizonTopology.billingOrganizationId(catalog: catalog, matches: matches),
+            "org-1"
+        )
+    }
+
     func testExistingLayer1Layer2MergeBehaviorIsUnchanged() {
         let merged = VendorEdgeFilter.mergedEdges(
             layer2: [

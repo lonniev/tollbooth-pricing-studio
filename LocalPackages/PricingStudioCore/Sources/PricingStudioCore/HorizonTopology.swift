@@ -68,6 +68,7 @@ public struct HorizonOperatorMatch: Equatable, Sendable, Identifiable {
 /// Live catalog status shown when the Prefect Horizon vendor node is selected.
 public struct HorizonVendorInspectorStatus: Equatable, Sendable {
     public var connected: Bool
+    public var organizationId: String?
     public var organizationLabel: String
     public var matchedOperatorCount: Int
     public var targetCount: Int
@@ -75,12 +76,14 @@ public struct HorizonVendorInspectorStatus: Equatable, Sendable {
 
     public init(
         connected: Bool,
+        organizationId: String? = nil,
         organizationLabel: String = "",
         matchedOperatorCount: Int = 0,
         targetCount: Int = 0,
         statusMessage: String? = nil
     ) {
         self.connected = connected
+        self.organizationId = organizationId
         self.organizationLabel = organizationLabel
         self.matchedOperatorCount = matchedOperatorCount
         self.targetCount = targetCount
@@ -233,11 +236,13 @@ public enum HorizonTopology {
         catalogResolved: Bool,
         catalog: HorizonCatalog?,
         matchCount: Int,
-        failureMessage: String?
+        failureMessage: String?,
+        matches: [HorizonOperatorMatch] = []
     ) -> HorizonVendorInspectorStatus {
         if catalogResolved, let catalog {
             return HorizonVendorInspectorStatus(
                 connected: true,
+                organizationId: billingOrganizationId(catalog: catalog, matches: matches),
                 organizationLabel: catalog.organizationLabel,
                 matchedOperatorCount: matchCount,
                 targetCount: catalog.targetCount
@@ -247,5 +252,32 @@ public enum HorizonTopology {
             connected: false,
             statusMessage: failureMessage
         )
+    }
+
+    /// Organization whose subscription and upcoming invoice the vendor
+    /// inspector should load. Prefers the org that matched operators, then
+    /// a single catalog org.
+    public static func billingOrganizationId(
+        catalog: HorizonCatalog?,
+        matches: [HorizonOperatorMatch]
+    ) -> String? {
+        var counts: [String: Int] = [:]
+        for match in matches {
+            let id = match.resolved.organizationId.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty else { continue }
+            counts[id, default: 0] += 1
+        }
+        if let winner = counts.max(by: { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value < rhs.value }
+            return lhs.key > rhs.key
+        }) {
+            return winner.key
+        }
+        guard let catalog else { return nil }
+        if catalog.organizations.count == 1 {
+            let id = catalog.organizations[0].id.trimmingCharacters(in: .whitespacesAndNewlines)
+            return id.isEmpty ? nil : id
+        }
+        return catalog.organizations.first?.id
     }
 }

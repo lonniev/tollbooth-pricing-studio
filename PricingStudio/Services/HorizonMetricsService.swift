@@ -36,27 +36,113 @@ enum HorizonMetricsService {
         await catalogCache.invalidate()
     }
 
+    static func invalidateSnapshots() async {
+        await snapshotCache.invalidate()
+        await billingCache.invalidate()
+    }
+
     /// Resolve the operator MCP URL onto a Horizon target and fetch a snapshot.
     static func snapshot(
         forEndpoint endpointURL: String,
-        window: HorizonMetricsWindow = .lastHours(24)
+        window: HorizonMetricsWindow = .lastHours(24),
+        force: Bool = false
     ) async throws -> HorizonTargetSnapshot? {
         let catalog = try await loadCatalog()
         guard let resolved = HorizonTopology.resolve(endpointURL: endpointURL, catalog: catalog) else {
             return nil
         }
-        let client = try makeClient()
-        return try await client.fetchSnapshot(
-            organizationId: resolved.organizationId,
-            projectId: resolved.project.id,
-            targetId: resolved.target.id,
-            window: window,
-            project: resolved.project,
-            target: resolved.target
-        )
+        return try await snapshot(for: resolved, window: window, force: force)
+    }
+
+    static func snapshot(
+        for resolved: HorizonResolvedTarget,
+        window: HorizonMetricsWindow = .lastHours(24),
+        force: Bool = false
+    ) async throws -> HorizonTargetSnapshot {
+        try await snapshotCache.snapshot(for: resolved, force: force) {
+            let client = try makeClient()
+            return try await client.fetchSnapshot(
+                organizationId: resolved.organizationId,
+                projectId: resolved.project.id,
+                targetId: resolved.target.id,
+                window: window,
+                project: resolved.project,
+                target: resolved.target
+            )
+        }
+    }
+
+    /// Concurrent snapshots for matched operators. Reuses cached per-target
+    /// reads and keeps at most `HorizonFleetAggregator.defaultConcurrency`
+    /// snapshot fetches in flight.
+    static func fleetSnapshots(
+        matches: [HorizonOperatorMatch],
+        displayNames: [String: String],
+        billedUsdByOperatorId: [String: Double] = [:],
+        window: HorizonMetricsWindow = .lastHours(24),
+        force: Bool = false
+    ) async -> [HorizonOperatorSnapshotResult] {
+        await HorizonConcurrentFetch.map(matches) { match in
+            let name = displayNames[match.operatorId] ?? match.operatorId
+            do {
+                let snapshot = try await snapshot(for: match.resolved, window: window, force: force)
+                return HorizonOperatorSnapshotResult(
+                    operatorId: match.operatorId,
+                    displayName: name,
+                    snapshot: snapshot,
+                    billedUsd: billedUsdByOperatorId[match.operatorId]
+                )
+            } catch {
+                return HorizonOperatorSnapshotResult(
+                    operatorId: match.operatorId,
+                    displayName: name,
+                    error: HorizonMetricsErrorCopy.display(error),
+                    billedUsd: billedUsdByOperatorId[match.operatorId]
+                )
+            }
+        }
+    }
+
+    /// Org subscription and upcoming invoice. Partial failures stay on the
+    /// snapshot as friendly copy.
+    static func accountBilling(
+        organizationId: String,
+        force: Bool = false
+    ) async -> HorizonAccountSnapshot {
+        await billingCache.account(organizationId: organizationId, force: force) {
+            let client = try makeClient()
+            async let subscriptionResult = captureBilling(invoice: false) {
+                try await client.fetchCurrentSubscription(organizationId: organizationId)
+            }
+            async let invoiceResult = captureBilling(invoice: true) {
+                try await client.fetchUpcomingInvoice(organizationId: organizationId)
+            }
+            let subscription = await subscriptionResult
+            let invoice = await invoiceResult
+            return HorizonAccountSnapshot(
+                organizationId: organizationId,
+                subscription: subscription.value,
+                invoice: invoice.value,
+                subscriptionError: subscription.error,
+                invoiceError: invoice.error
+            )
+        }
+    }
+
+    private static func captureBilling<T: Sendable>(
+        invoice: Bool,
+        _ work: @Sendable () async throws -> T
+    ) async -> (value: T?, error: String?) {
+        do {
+            return (try await work(), nil)
+        } catch {
+            return (nil, HorizonMetricsErrorCopy.billingDisplay(error, invoice: invoice))
+        }
     }
 
     private static let catalogCache = HorizonCatalogCache()
+    private static let snapshotCache = HorizonSnapshotCache()
+    private static let billingCache = HorizonBillingCache()
 }
 
 /// Session cache for the Horizon catalog. One load serves topology matching
@@ -100,6 +186,98 @@ actor HorizonCatalogCache {
     }
 }
 
+/// Per-target Horizon snapshots shared by the operator inspector and the
+/// Prefect Horizon fleet rollup. A short TTL avoids refetching the same
+/// 24h window when the steward selects a vendor after an MCP.
+actor HorizonSnapshotCache {
+    private struct Entry {
+        var snapshot: HorizonTargetSnapshot
+        var storedAt: Date
+    }
+
+    private var entries: [String: Entry] = [:]
+    private var inFlight: [String: Task<HorizonTargetSnapshot, Error>] = [:]
+    private let ttl: TimeInterval = 90
+
+    func snapshot(
+        for resolved: HorizonResolvedTarget,
+        force: Bool,
+        loader: @Sendable @escaping () async throws -> HorizonTargetSnapshot
+    ) async throws -> HorizonTargetSnapshot {
+        let key = Self.key(for: resolved)
+        if !force, let entry = entries[key], Date().timeIntervalSince(entry.storedAt) < ttl {
+            return entry.snapshot
+        }
+        if let existing = inFlight[key] {
+            return try await existing.value
+        }
+        let task = Task {
+            try await loader()
+        }
+        inFlight[key] = task
+        do {
+            let loaded = try await task.value
+            entries[key] = Entry(snapshot: loaded, storedAt: Date())
+            inFlight[key] = nil
+            return loaded
+        } catch {
+            inFlight[key] = nil
+            throw error
+        }
+    }
+
+    func invalidate() {
+        entries.removeAll()
+        for task in inFlight.values {
+            task.cancel()
+        }
+        inFlight.removeAll()
+    }
+
+    private static func key(for resolved: HorizonResolvedTarget) -> String {
+        "\(resolved.organizationId)|\(resolved.project.id)|\(resolved.target.id)"
+    }
+}
+
+actor HorizonBillingCache {
+    private var entries: [String: HorizonAccountSnapshot] = [:]
+    private var inFlight: [String: Task<HorizonAccountSnapshot, Never>] = [:]
+
+    func account(
+        organizationId: String,
+        force: Bool,
+        loader: @Sendable @escaping () async throws -> HorizonAccountSnapshot
+    ) async -> HorizonAccountSnapshot {
+        if !force, let cached = entries[organizationId] {
+            return cached
+        }
+        if let existing = inFlight[organizationId] {
+            return await existing.value
+        }
+        let task = Task<HorizonAccountSnapshot, Never> {
+            do {
+                return try await loader()
+            } catch {
+                return HorizonAccountSnapshot(
+                    organizationId: organizationId,
+                    subscriptionError: HorizonMetricsErrorCopy.billingDisplay(error),
+                    invoiceError: HorizonMetricsErrorCopy.billingDisplay(error, invoice: true)
+                )
+            }
+        }
+        inFlight[organizationId] = task
+        let loaded = await task.value
+        entries[organizationId] = loaded
+        inFlight[organizationId] = nil
+        return loaded
+    }
+
+    func invalidate() {
+        entries.removeAll()
+        inFlight.removeAll()
+    }
+}
+
 /// Posted when the Horizon API key is saved or cleared in Settings so
 /// Network Topology can reload hosting edges without waiting for a poll.
 enum HorizonCatalogInvalidation {
@@ -108,6 +286,7 @@ enum HorizonCatalogInvalidation {
     static func noteChanged() {
         Task {
             await HorizonMetricsService.invalidateCatalog()
+            await HorizonMetricsService.invalidateSnapshots()
             await MainActor.run {
                 NotificationCenter.default.post(name: notification, object: nil)
             }

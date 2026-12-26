@@ -224,6 +224,53 @@ final class HorizonMetricsClientTests: XCTestCase {
         XCTAssertFalse(snapshot.usageError?.contains(apiKey) ?? true)
     }
 
+    func testFetchCurrentSubscriptionAndUpcomingInvoiceHitBillingPaths() async throws {
+        let transport = MockHorizonTransport()
+        transport.enqueue(
+            pathSuffix: "/subscriptions/current",
+            json: #"{"id":"sub-1","organizationId":"org-1","billingPlan":"PRO","currentPeriodStart":"2026-12-01T00:00:00Z","currentPeriodEnd":"2027-01-01T00:00:00Z"}"#
+        )
+        transport.enqueue(
+            pathSuffix: "/invoices/upcoming",
+            json: #"{"id":"inv-1","amountDue":"12.50","status":"draft","dueDate":"2027-01-01T00:00:00Z","lineItems":[]}"#
+        )
+        let client = try makeClient(transport)
+        let subscription = try await client.fetchCurrentSubscription(organizationId: "org-1")
+        let invoice = try await client.fetchUpcomingInvoice(organizationId: "org-1")
+        XCTAssertEqual(subscription.billingPlan, "PRO")
+        XCTAssertEqual(invoice.amountDue, "12.50")
+        XCTAssertEqual(transport.requests[0].url?.path, "/api/v0/organizations/org-1/subscriptions/current")
+        XCTAssertEqual(transport.requests[1].url?.path, "/api/v0/organizations/org-1/invoices/upcoming")
+    }
+
+    func testBillingForbiddenAndNotFoundStayTyped() async throws {
+        let transport = MockHorizonTransport()
+        transport.enqueue(pathSuffix: "/subscriptions/current", status: 403, json: #"{"message":"no billing"}"#)
+        do {
+            _ = try await makeClient(transport).fetchCurrentSubscription(organizationId: "org-1")
+            XCTFail("expected forbidden")
+        } catch {
+            XCTAssertEqual(error as? HorizonMetricsError, .forbidden)
+            XCTAssertEqual(
+                HorizonMetricsErrorCopy.billingDisplay(error),
+                HorizonMetricsErrorCopy.billingForbidden
+            )
+        }
+
+        let missing = MockHorizonTransport()
+        missing.enqueue(pathSuffix: "/invoices/upcoming", status: 404, json: #"{"error":"none"}"#)
+        do {
+            _ = try await makeClient(missing).fetchUpcomingInvoice(organizationId: "org-1")
+            XCTFail("expected notFound")
+        } catch {
+            XCTAssertEqual(error as? HorizonMetricsError, .notFound)
+            XCTAssertEqual(
+                HorizonMetricsErrorCopy.billingDisplay(error, invoice: true),
+                HorizonMetricsErrorCopy.invoiceNotFound
+            )
+        }
+    }
+
     func testResolveTargetWalksOrganizationsProjectsAndTargets() async throws {
         let transport = MockHorizonTransport()
         transport.enqueue(

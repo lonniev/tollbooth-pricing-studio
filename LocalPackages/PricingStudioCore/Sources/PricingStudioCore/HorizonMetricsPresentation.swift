@@ -92,6 +92,18 @@ public enum HorizonMetricsPresentation {
         return VendorSpend.formatUSD(value)
     }
 
+    public static func billingPlanLabel(_ plan: String) -> String {
+        let trimmed = plan.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "—" }
+        return trimmed.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+
+    public static func invoiceStatusLabel(_ status: String) -> String {
+        let trimmed = status.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "—" }
+        return trimmed.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+
     public static func compactCount(_ value: Int) -> String {
         if abs(value) >= 10_000 {
             return String(format: "%.1fk", Double(value) / 1000)

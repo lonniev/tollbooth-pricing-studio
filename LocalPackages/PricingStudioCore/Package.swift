@@ -43,9 +43,10 @@ import PackageDescription
 // so a manual Refresh or courier delivery skips the hourly vendor-spend
 // cache while automatic polls honor it),
 // and Prefect Horizon / FastMCP Gateway `/api/v0` metrics (HorizonMetricsClient,
-// HorizonTargetResolver, HorizonMetricsPresentation, HorizonTopology) so
-// operator observability and Network Topology can read live usage,
-// deployments, log volume, and hosting edges from a Horizon API key).
+// HorizonTargetResolver, HorizonMetricsPresentation, HorizonTopology,
+// HorizonFleetAggregator, HorizonAccountPresenter) so operator observability
+// and Network Topology can read live usage, deployments, log volume,
+// hosting edges, org billing, and fleet rollups from a Horizon API key).
 // Mirrors the DPYCAuthKit local-package pattern.
 let package = Package(
     name: "PricingStudioCore",
