@@ -194,6 +194,23 @@ enum KeychainService {
         delete(service: openRouterService, account: openRouterAccount)
     }
 
+    // MARK: - Horizon API Key Storage
+
+    private static let horizonService = "com.tollbooth.dpyc.PricingStudio.horizon"
+    private static let horizonAccount = "api-key"
+
+    static func saveHorizonAPIKey(_ key: String) throws {
+        try save(data: Data(key.utf8), service: horizonService, account: horizonAccount)
+    }
+
+    static func loadHorizonAPIKey() -> String? {
+        load(service: horizonService, account: horizonAccount)
+    }
+
+    static func deleteHorizonAPIKey() {
+        delete(service: horizonService, account: horizonAccount)
+    }
+
     /// Drop the pre-OpenRouter Anthropic and xAI keys once. Idempotent: a
     /// UserDefaults latch keeps subsequent launches from re-deleting a key the
     /// user might have re-entered under the old account names by accident.

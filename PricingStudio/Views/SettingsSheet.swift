@@ -19,6 +19,10 @@ struct SettingsSheet: View {
     // API Key
     @State private var openRouterKey: String = ""
     @State private var keySaveStatus: String?
+    @State private var horizonKey: String = ""
+    @State private var horizonSaveStatus: String?
+    @State private var horizonTestStatus: String?
+    @State private var horizonTesting = false
     @State private var pollInterval: Double = DMPollingService.shared.pollIntervalSeconds
     @State private var notificationMode: DMPollingService.NotificationMode = DMPollingService.shared.notificationMode
     @State private var watchifierURL: String = WatchifierPreferences.load().bridgeURLString
@@ -88,6 +92,65 @@ struct SettingsSheet: View {
                         KeychainService.loadOpenRouterAPIKey() == nil
                         && openRouterKey.isEmpty
                     )
+                }
+
+                // MARK: - Horizon API Key
+
+                Section {
+                    SecureField("fmcp_...", text: $horizonKey)
+                        .textContentType(.password)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    Button("Save Horizon Key") {
+                        saveHorizonAPIKey()
+                    }
+                    .disabled(horizonKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button {
+                        testHorizonConnection()
+                    } label: {
+                        HStack {
+                            Text("Test Connection")
+                            if horizonTesting {
+                                Spacer()
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                    }
+                    .disabled(
+                        horizonTesting
+                        || (horizonKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            && KeychainService.loadHorizonAPIKey() == nil)
+                    )
+                    Button(role: .destructive) {
+                        KeychainService.deleteHorizonAPIKey()
+                        horizonKey = ""
+                        horizonSaveStatus = nil
+                        horizonTestStatus = nil
+                    } label: {
+                        Label("Remove Horizon Key", systemImage: "trash")
+                    }
+                    .disabled(
+                        KeychainService.loadHorizonAPIKey() == nil
+                        && horizonKey.isEmpty
+                    )
+                    if let status = horizonSaveStatus {
+                        Label(status, systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    }
+                    if let status = horizonTestStatus {
+                        Text(status)
+                            .font(.caption)
+                            .foregroundStyle(status.hasPrefix("Connected") ? Color.green : Color.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } header: {
+                    Label("Horizon API Key", systemImage: "chart.xyaxis.line")
+                } footer: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Reads live FastMCP Gateway usage, deployments, and log volume for operator observability.")
+                        Link("Create a key at horizon.prefect.io",
+                             destination: URL(string: "https://horizon.prefect.io")!)
+                    }
                 }
 
                 // MARK: - Models
@@ -237,6 +300,9 @@ struct SettingsSheet: View {
                 if let existing = KeychainService.loadOpenRouterAPIKey() {
                     openRouterKey = existing
                 }
+                if let existing = KeychainService.loadHorizonAPIKey() {
+                    horizonKey = existing
+                }
                 owlSlug = ModelRoleSettings.slug(for: .owl)
                 advisorSlug = ModelRoleSettings.slug(for: .advisor)
                 adversarySlug = ModelRoleSettings.slug(for: .adversary)
@@ -352,5 +418,42 @@ struct SettingsSheet: View {
         }
         try? KeychainService.saveOpenRouterAPIKey(trimmed)
         keySaveStatus = "OpenRouter key saved"
+    }
+
+    private func saveHorizonAPIKey() {
+        let trimmed = horizonKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            horizonSaveStatus = nil
+            return
+        }
+        try? KeychainService.saveHorizonAPIKey(trimmed)
+        horizonSaveStatus = "Horizon key saved"
+        horizonTestStatus = nil
+    }
+
+    private func testHorizonConnection() {
+        horizonTesting = true
+        horizonTestStatus = nil
+        let typed = horizonKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            do {
+                if !typed.isEmpty {
+                    try KeychainService.saveHorizonAPIKey(typed)
+                    horizonSaveStatus = "Horizon key saved"
+                }
+                let organization = try await HorizonMetricsService.testConnection(
+                    apiKey: typed.isEmpty ? nil : typed
+                )
+                if let organization {
+                    let slug = organization.slug.isEmpty ? organization.id : organization.slug
+                    horizonTestStatus = "Connected to \(organization.name) (\(slug))"
+                } else {
+                    horizonTestStatus = "Connected. This key has no organizations."
+                }
+            } catch {
+                horizonTestStatus = HorizonMetricsErrorCopy.display(error)
+            }
+            horizonTesting = false
+        }
     }
 }
