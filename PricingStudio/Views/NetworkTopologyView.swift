@@ -49,6 +49,11 @@ struct NetworkTopologyView: View {
                 )
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: HorizonCatalogInvalidation.notification)) { _ in
+            Task {
+                await topologyVM.refreshAfterHorizonCredentialsChanged(operators: operators)
+            }
+        }
         .onDisappear {
             topologyVM.stopPolling()
         }
@@ -96,6 +101,9 @@ struct NetworkTopologyView: View {
                 vitals: topologyVM.vitalsByNpub[node.id],
                 vendorSpend: topologyVM.vendorSpend,
                 vendorRow: topologyVM.vendorSpendRow(forTopologyId: node.id),
+                horizonVendorStatus: node.id == HorizonTopology.topologyVendorId
+                    ? topologyVM.horizonVendorInspectorStatus
+                    : nil,
                 operatorSlug: topologyVM.vitalsByNpub[node.id]?.slug,
                 isAuthorityNode: isAuthority,
                 childOperatorSpend: isAuthority ? authorityChildSpend(for: node) : [],
@@ -438,7 +446,11 @@ struct NetworkTopologyView: View {
                             path.addLine(to: to)
                         }
                         .stroke(Color.mint.opacity(0.55), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
-                        if zoomBand == .metrics, topologyVM.vendorSpend != nil {
+                        if zoomBand == .metrics, topologyVM.vendorSpend != nil,
+                           HorizonTopology.labelsEdgeCostAsUSD(
+                            edge: edge,
+                            layer2: topologyVM.layer2VendorEdges
+                           ) {
                             Text(VendorSpend.formatUSD(edge.costSats))
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.secondary)
@@ -768,6 +780,10 @@ struct NetworkTopologyView: View {
             guard let row = topologyVM.vendorSpendRow(forTopologyId: node.id) else { return nil }
             if row.isError { return "Error" }
             if row.isNotConfigured { return "Setup" }
+            if node.id == HorizonTopology.topologyVendorId, topologyVM.horizonCatalogResolved {
+                let matched = topologyVM.horizonMatches.count
+                return matched == 1 ? "1 MCP" : "\(matched) MCPs"
+            }
             let daily = row.dailyCostUsd.map(VendorSpend.formatUSD) ?? "—"
             return row.estimated ? "\(daily) ~est" : daily
         }

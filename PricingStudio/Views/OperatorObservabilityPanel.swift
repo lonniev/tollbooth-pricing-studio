@@ -11,6 +11,7 @@ struct OperatorObservabilityPanel: View {
     var stats: OperatorStats? = nil
     var vendorSpend: VendorSpendSnapshot? = nil
     var vendorRow: VendorSpendRow? = nil
+    var horizonVendorStatus: HorizonVendorInspectorStatus? = nil
     var operatorSlug: String? = nil
     var isAuthorityNode: Bool = false
     var childOperatorSpend: [OperatorAttributedSpend] = []
@@ -35,6 +36,9 @@ struct OperatorObservabilityPanel: View {
                         if vendorRow != nil {
                             vendorSpendCard
                             vendorAttributionCard
+                            if horizonVendorStatus != nil {
+                                horizonVendorCatalogCard
+                            }
                         } else {
                             alivenessCard
                             demandCard
@@ -253,6 +257,13 @@ struct OperatorObservabilityPanel: View {
                     metricRow("Idle", usdOrDash(row.idleFloorUsd))
                     metricRow("Demand", usdOrDash(row.demandCostUsd))
                     metricRow("30d", usdOrDash(row.projected30dUsd))
+                    if row.dailyCostUsd == nil, let hint = row.details.hint, !hint.isEmpty {
+                        Text(hint)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 } else if row.isError {
                     Text(NeonErrorCopy.display(row.error ?? "Error"))
                         .font(.caption)
@@ -269,6 +280,32 @@ struct OperatorObservabilityPanel: View {
                     Text("Not configured")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var horizonVendorCatalogCard: some View {
+        if let status = horizonVendorStatus {
+            observabilityCard(title: "FastMCP Gateway") {
+                if status.connected {
+                    metricRow("Status", "Connected")
+                    metricRow("Organization", status.organizationLabel.isEmpty ? "—" : status.organizationLabel)
+                    metricRow("Matched operators", "\(status.matchedOperatorCount)")
+                    metricRow("Targets", "\(status.targetCount)")
+                } else if let message = status.statusMessage, !message.isEmpty {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text("Add a Horizon API key in Settings to light up hosting edges.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }

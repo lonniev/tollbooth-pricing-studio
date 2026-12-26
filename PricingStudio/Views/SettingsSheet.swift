@@ -126,6 +126,7 @@ struct SettingsSheet: View {
                         horizonKey = ""
                         horizonSaveStatus = nil
                         horizonTestStatus = nil
+                        HorizonCatalogInvalidation.noteChanged()
                     } label: {
                         Label("Remove Horizon Key", systemImage: "trash")
                     }
@@ -429,6 +430,7 @@ struct SettingsSheet: View {
         try? KeychainService.saveHorizonAPIKey(trimmed)
         horizonSaveStatus = "Horizon key saved"
         horizonTestStatus = nil
+        HorizonCatalogInvalidation.noteChanged()
     }
 
     private func testHorizonConnection() {
@@ -440,6 +442,7 @@ struct SettingsSheet: View {
                 if !typed.isEmpty {
                     try KeychainService.saveHorizonAPIKey(typed)
                     horizonSaveStatus = "Horizon key saved"
+                    HorizonCatalogInvalidation.noteChanged()
                 }
                 let organization = try await HorizonMetricsService.testConnection(
                     apiKey: typed.isEmpty ? nil : typed

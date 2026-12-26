@@ -187,25 +187,41 @@ public struct HorizonMetricsClient: Sendable {
 
     // MARK: - Discovery and snapshot
 
+    /// Load every organization, project, and target once. Topology matching
+    /// then happens locally with `HorizonTopology` / `HorizonTargetResolver`.
+    public func loadCatalog() async throws -> HorizonCatalog {
+        let organizations = try await listAllOrganizations()
+        var projectsByOrganizationId: [String: [HorizonProject]] = [:]
+        var targetsByProjectId: [String: [HorizonTarget]] = [:]
+        for organization in organizations {
+            let projects = try await listAllProjects(organizationId: organization.id)
+            projectsByOrganizationId[organization.id] = projects
+            for project in projects {
+                targetsByProjectId[project.id] = try await listAllTargets(
+                    organizationId: organization.id,
+                    projectId: project.id
+                )
+            }
+        }
+        return HorizonCatalog(
+            organizations: organizations,
+            projectsByOrganizationId: projectsByOrganizationId,
+            targetsByProjectId: targetsByProjectId
+        )
+    }
+
     /// Walk every organization (or one named org), list projects and targets,
     /// and match `endpointURL` with `HorizonTargetResolver`.
     public func resolveTarget(
         endpointURL: String,
         organizationId: String? = nil
     ) async throws -> HorizonResolvedTarget? {
-        let organizations: [HorizonOrganization]
         if let organizationId, !organizationId.isEmpty {
-            organizations = [HorizonOrganization(id: organizationId, name: "", slug: "")]
-        } else {
-            organizations = try await listAllOrganizations()
-        }
-
-        for organization in organizations {
-            let projects = try await listAllProjects(organizationId: organization.id)
+            let projects = try await listAllProjects(organizationId: organizationId)
             var targetsByProjectId: [String: [HorizonTarget]] = [:]
             for project in projects {
                 targetsByProjectId[project.id] = try await listAllTargets(
-                    organizationId: organization.id,
+                    organizationId: organizationId,
                     projectId: project.id
                 )
             }
@@ -215,13 +231,15 @@ public struct HorizonMetricsClient: Sendable {
                 targetsByProjectId: targetsByProjectId
             ) {
                 return HorizonResolvedTarget(
-                    organizationId: organization.id,
+                    organizationId: organizationId,
                     project: match.project,
                     target: match.target
                 )
             }
+            return nil
         }
-        return nil
+        let catalog = try await loadCatalog()
+        return HorizonTopology.resolve(endpointURL: endpointURL, catalog: catalog)
     }
 
     /// Fetch usage, tools, log volume, and the latest deployment together.

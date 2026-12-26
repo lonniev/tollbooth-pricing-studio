@@ -246,6 +246,42 @@ final class HorizonMetricsClientTests: XCTestCase {
         XCTAssertEqual(resolved?.project.slug, "goodearth")
     }
 
+    func testLoadCatalogWalksOrganizationsProjectsAndTargetsOnce() async throws {
+        let transport = MockHorizonTransport()
+        transport.enqueue(
+            pathSuffix: "/me/organizations",
+            json: #"{"items":[{"id":"org-1","name":"DPYC","slug":"dpyc"}],"meta":{"nextCursor":null,"limit":100}}"#
+        )
+        transport.enqueue(
+            pathSuffix: "/organizations/org-1/projects",
+            json: #"{"items":[{"id":"p1","organizationId":"org-1","kind":"hosted","authMode":"fastmcp-cloud","slug":"goodearth","name":"Good Earth","summary":""},{"id":"p2","organizationId":"org-1","kind":"hosted","authMode":"fastmcp-cloud","slug":"excalibur","name":"eXcalibur","summary":""}],"meta":{"nextCursor":null,"limit":100}}"#
+        )
+        transport.enqueue(
+            pathSuffix: "/projects/p1/targets",
+            json: #"{"items":[{"id":"t1","projectId":"p1","slug":"production","environment":"production","lifecycle":"persistent","servingSlug":"goodearth","servingUrl":"https://goodearth.fastmcp.app","currentDeploymentId":"d1"}],"meta":{"nextCursor":null,"limit":100}}"#
+        )
+        transport.enqueue(
+            pathSuffix: "/projects/p2/targets",
+            json: #"{"items":[{"id":"t2","projectId":"p2","slug":"production","environment":"production","lifecycle":"persistent","servingSlug":"excalibur","servingUrl":"https://excalibur.fastmcp.app","currentDeploymentId":"d2"}],"meta":{"nextCursor":null,"limit":100}}"#
+        )
+
+        let catalog = try await makeClient(transport).loadCatalog()
+        XCTAssertEqual(catalog.organizations.map(\.slug), ["dpyc"])
+        XCTAssertEqual(catalog.projectCount, 2)
+        XCTAssertEqual(catalog.targetCount, 2)
+        XCTAssertEqual(transport.requests.count, 4)
+
+        let matches = HorizonTopology.matches(
+            operators: [
+                HorizonTopologyOperator(id: "npub-ge", endpointURL: "https://goodearth.fastmcp.app/mcp"),
+                HorizonTopologyOperator(id: "npub-ex", endpointURL: "https://excalibur.fastmcp.app/mcp"),
+            ],
+            catalog: catalog
+        )
+        XCTAssertEqual(matches.map(\.operatorId), ["npub-ex", "npub-ge"])
+        XCTAssertEqual(transport.requests.count, 4)
+    }
+
     // MARK: - Helpers
 
     private func makeClient(_ transport: MockHorizonTransport) throws -> HorizonMetricsClient {

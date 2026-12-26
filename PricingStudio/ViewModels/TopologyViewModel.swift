@@ -77,6 +77,14 @@ final class TopologyViewModel {
     private(set) var vendorSpendUnavailable = false
     /// True while a user-initiated topology Refresh is in flight.
     private(set) var isRefreshing = false
+    /// Local Horizon catalog after a successful org/target load.
+    private(set) var horizonCatalog: HorizonCatalog?
+    /// Operators whose MCP URLs matched a Horizon target in `horizonCatalog`.
+    private(set) var horizonMatches: [HorizonOperatorMatch] = []
+    /// True after the local Horizon API key resolved the org/target catalog.
+    private(set) var horizonCatalogResolved = false
+    /// Calm Horizon catalog failure copy. Never raw JSON.
+    private(set) var horizonCatalogFailure: String?
     private var pollGeneration = 0
     private var lastOperators: [Operator] = []
     private let vitalsSurvey = TopologyVitalsSurvey()
@@ -104,6 +112,7 @@ final class TopologyViewModel {
 
         isLoading = false
         seedPreviewVitalsIfNeeded(operators: operators)
+        await refreshHorizonCatalog(operators: operators, force: false)
     }
 
     /// Poll `service_status` while the topology canvas is visible.
@@ -121,6 +130,7 @@ final class TopologyViewModel {
                 authorities: authorities,
                 forceVendorRefresh: forceVendorRefresh
             )
+            await refreshHorizonCatalog(operators: operators, force: false)
             try? await Task.sleep(for: .seconds(20))
         }
     }
@@ -209,6 +219,7 @@ final class TopologyViewModel {
             authorities: authorities,
             forceVendorRefresh: AuthorityReadRefresh.forceRefresh(for: .manual)
         )
+        await refreshHorizonCatalog(operators: operators, force: true)
     }
 
     /// Secrets just landed (or were forgotten). Skip the hourly vendor-spend
@@ -220,6 +231,70 @@ final class TopologyViewModel {
             authorities: authorities,
             forceVendorRefresh: AuthorityReadRefresh.forceRefresh(for: .credentialsChanged)
         )
+        await refreshHorizonCatalog(operators: operators, force: false)
+    }
+
+    /// Horizon API key saved or cleared. Drop the cached catalog and rematch.
+    func refreshAfterHorizonCredentialsChanged(operators: [Operator]) async {
+        lastOperators = operators
+        await HorizonMetricsService.invalidateCatalog()
+        await refreshHorizonCatalog(operators: operators, force: true)
+    }
+
+    /// Load or reuse the Horizon catalog, then match operators locally.
+    func refreshHorizonCatalog(operators: [Operator], force: Bool) async {
+        lastOperators = operators
+        if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
+            return
+        }
+        guard HorizonMetricsService.isConfigured else {
+            horizonCatalog = nil
+            horizonMatches = []
+            horizonCatalogResolved = false
+            horizonCatalogFailure = nil
+            return
+        }
+
+        do {
+            let catalog = try await HorizonMetricsService.loadCatalog(force: force)
+            horizonCatalog = catalog
+            horizonMatches = HorizonTopology.matches(
+                operators: operators.map {
+                    HorizonTopologyOperator(id: $0.npub, endpointURL: $0.mcpEndpointURL)
+                },
+                catalog: catalog
+            )
+            horizonCatalogResolved = true
+            horizonCatalogFailure = nil
+        } catch {
+            let copy = HorizonMetricsErrorCopy.display(error)
+            horizonCatalogFailure = copy
+            if isHorizonAuthFailure(error) {
+                horizonCatalog = nil
+                horizonMatches = []
+                horizonCatalogResolved = false
+            } else if horizonCatalog == nil {
+                horizonMatches = []
+                horizonCatalogResolved = false
+            } else if let catalog = horizonCatalog {
+                horizonMatches = HorizonTopology.matches(
+                    operators: operators.map {
+                        HorizonTopologyOperator(id: $0.npub, endpointURL: $0.mcpEndpointURL)
+                    },
+                    catalog: catalog
+                )
+            }
+        }
+    }
+
+    private func isHorizonAuthFailure(_ error: Error) -> Bool {
+        guard let horizon = error as? HorizonMetricsError else { return false }
+        switch horizon {
+        case .missingApiKey, .unauthorized, .forbidden:
+            return true
+        default:
+            return false
+        }
     }
 
     private func seedPreviewVitalsIfNeeded(operators: [Operator]) {
@@ -292,6 +367,17 @@ final class TopologyViewModel {
                     children: []
                 ))
             }
+            if HorizonTopology.shouldIncludeHorizonVendorNode(
+                existingIds: Set(nodes.map(\.id)),
+                catalogResolved: horizonCatalogResolved
+            ) {
+                nodes.append(TopologyNode(
+                    id: HorizonTopology.topologyVendorId,
+                    displayName: VendorSpend.displayName(for: HorizonTopology.vendorKey),
+                    tier: .vendor,
+                    children: []
+                ))
+            }
             return nodes
         }
         var seen: [String: TopologyNode] = [:]
@@ -310,22 +396,48 @@ final class TopologyViewModel {
                 )
             }
         }
+        if HorizonTopology.shouldIncludeHorizonVendorNode(
+            existingIds: Set(seen.keys),
+            catalogResolved: horizonCatalogResolved
+        ) {
+            seen[HorizonTopology.topologyVendorId] = TopologyNode(
+                id: HorizonTopology.topologyVendorId,
+                displayName: VendorSpend.displayName(for: HorizonTopology.vendorKey),
+                tier: .vendor,
+                children: []
+            )
+        }
         return seen.values.sorted { $0.displayName < $1.displayName }
+    }
+
+    var layer2VendorEdges: [VendorEdge] {
+        guard let vendorSpend else { return [] }
+        return VendorSpend.vendorEdges(
+            snapshot: vendorSpend,
+            operatorIdsBySlug: operatorIdsBySlug
+        )
     }
 
     var vendorEdges: [VendorEdge] {
         let observations = layer1VendorObservations
-        if let vendorSpend {
-            return VendorEdgeFilter.mergedEdges(
-                layer2: VendorSpend.vendorEdges(
-                    snapshot: vendorSpend,
-                    operatorIdsBySlug: operatorIdsBySlug
-                ),
+        let horizon = HorizonTopology.edges(from: horizonMatches)
+        if vendorSpend != nil {
+            let merged = VendorEdgeFilter.mergedEdges(
+                layer2: layer2VendorEdges,
                 layer1: observations,
                 canonicalize: true
             )
+            return HorizonTopology.mergeEdges(
+                existing: merged,
+                horizon: horizon,
+                layer2: layer2VendorEdges
+            )
         }
-        return VendorEdgeFilter.layer1Edges(observations: observations, canonicalize: false)
+        return HorizonTopology.mergeEdges(
+            existing: VendorEdgeFilter.layer1Edges(observations: observations, canonicalize: false),
+            horizon: horizon,
+            layer2: []
+        )
     }
 
     private var layer1VendorObservations: [VendorEdgeFilter.Layer1VendorObservation] {
@@ -365,7 +477,26 @@ final class TopologyViewModel {
 
     func vendorSpendRow(forTopologyId id: String) -> VendorSpendRow? {
         guard let vendorId = VendorSpend.vendorId(fromTopologyId: id) else { return nil }
-        return vendorSpend?.vendor(id: vendorId) ?? vendorSpend?.orderedVendors.first(where: { $0.topologyId == id })
+        let authority = vendorSpend?.vendor(id: vendorId)
+            ?? vendorSpend?.orderedVendors.first(where: { $0.topologyId == id })
+        if vendorId == HorizonTopology.vendorKey {
+            return HorizonTopology.overlayVendorRow(
+                authority: authority,
+                catalogResolved: horizonCatalogResolved,
+                matchCount: horizonMatches.count,
+                organizationLabel: horizonCatalog?.organizationLabel
+            )
+        }
+        return authority
+    }
+
+    var horizonVendorInspectorStatus: HorizonVendorInspectorStatus {
+        HorizonTopology.inspectorStatus(
+            catalogResolved: horizonCatalogResolved,
+            catalog: horizonCatalog,
+            matchCount: horizonMatches.count,
+            failureMessage: horizonCatalogFailure
+        )
     }
 
     func attributedVendorSpend(forOperator npub: String, displayName: String) -> Double {
