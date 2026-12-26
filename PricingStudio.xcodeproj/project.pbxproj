@@ -63,6 +63,7 @@
 		PAY000200000000000000B1 /* PaymentApprovalCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = PAY000200000000000000A1 /* PaymentApprovalCoordinator.swift */; };
 		PAY000300000000000000B1 /* WatchifierPhoneRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = PAY000300000000000000A1 /* WatchifierPhoneRegistration.swift */; };
 		GRNT000100000000000000B1 /* MCPService+ActiveGrants.swift in Sources */ = {isa = PBXBuildFile; fileRef = GRNT000100000000000000A1 /* MCPService+ActiveGrants.swift */; };
+		HRZN000100000000000000B1 /* HorizonMetricsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = HRZN000100000000000000A1 /* HorizonMetricsService.swift */; };
 		GRNT000200000000000000B1 /* ActiveGrantsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = GRNT000200000000000000A1 /* ActiveGrantsViewModel.swift */; };
 		GRNT000300000000000000B1 /* ActiveGrantsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = GRNT000300000000000000A1 /* ActiveGrantsView.swift */; };
 		AA00000100000000000000CE /* TrafficLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000100000000000000FE /* TrafficLogView.swift */; };
@@ -522,6 +523,7 @@
 		PAY000200000000000000A1 /* PaymentApprovalCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentApprovalCoordinator.swift; sourceTree = "<group>"; };
 		PAY000300000000000000A1 /* WatchifierPhoneRegistration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchifierPhoneRegistration.swift; sourceTree = "<group>"; };
 		GRNT000100000000000000A1 /* MCPService+ActiveGrants.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MCPService+ActiveGrants.swift"; sourceTree = "<group>"; };
+		HRZN000100000000000000A1 /* HorizonMetricsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HorizonMetricsService.swift; sourceTree = "<group>"; };
 		GRNT000200000000000000A1 /* ActiveGrantsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActiveGrantsViewModel.swift; sourceTree = "<group>"; };
 		GRNT000300000000000000A1 /* ActiveGrantsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActiveGrantsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -683,6 +685,7 @@
 				AADD000100000000000000FD /* RelayTrafficStore.swift */,
 				AADD000100000000000000FB /* RelayRegistryService.swift */,
 				AA00000100000000000000E7 /* KeychainService.swift */,
+				HRZN000100000000000000A1 /* HorizonMetricsService.swift */,
 				AA00000100000000000000FD /* TrafficLogger.swift */,
 				AA0000010000000000000412 /* OpenRouterService.swift */,
 				AA0000010000000000000801 /* DMPollingService.swift */,
@@ -1270,6 +1273,7 @@
 				AADD000100000000000000FC /* RelayTrafficStore.swift in Sources */,
 				AADD000100000000000000FA /* RelayRegistryService.swift in Sources */,
 				AA00000100000000000000B7 /* KeychainService.swift in Sources */,
+				HRZN000100000000000000B1 /* HorizonMetricsService.swift in Sources */,
 				AA00000100000000000000B8 /* OperatorCollectionViewModel.swift in Sources */,
 				AA00000100000000000000B9 /* PricingViewModel.swift in Sources */,
 				AA00000100000000000000BA /* OperatorSidebarView.swift in Sources */,

@@ -18,6 +18,9 @@ struct OperatorObservabilityPanel: View {
     var onOpen: (() -> Void)? = nil
     var onClose: (() -> Void)? = nil
     @State private var expandedOperatorSpendIds: Set<String> = []
+    @State private var horizonSnapshot: HorizonTargetSnapshot?
+    @State private var horizonStatus: String?
+    @State private var horizonLoading = false
 
     var body: some View {
         GeometryReader { geo in
@@ -47,6 +50,9 @@ struct OperatorObservabilityPanel: View {
                             controlsCard
                         }
                     }
+                    if vendorRow == nil {
+                        horizonSection
+                    }
                     if let stats {
                         statsSummary(stats)
                     }
@@ -55,6 +61,13 @@ struct OperatorObservabilityPanel: View {
             }
         }
         .background(Color(.systemGroupedBackground))
+        .task(id: horizonTaskID) {
+            await loadHorizonSnapshot()
+        }
+    }
+
+    private var horizonTaskID: String {
+        "\(endpointURL ?? "")|\(HorizonMetricsService.isConfigured)"
     }
 
     private func columnCount(for width: CGFloat) -> Int {
@@ -305,6 +318,167 @@ struct OperatorObservabilityPanel: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var horizonSection: some View {
+        if !HorizonMetricsService.isConfigured {
+            observabilityCard(title: "Horizon") {
+                Text("Add a Horizon API key in Settings to read live gateway usage.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } else if horizonLoading && horizonSnapshot == nil {
+            observabilityCard(title: "Horizon") {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading Horizon metrics…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } else if let snapshot = horizonSnapshot {
+            VStack(alignment: .leading, spacing: 12) {
+                horizonMetricsCards(snapshot)
+            }
+        } else {
+            observabilityCard(title: "Horizon") {
+                Text(horizonStatus ?? "No matching Horizon target for this endpoint.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func horizonMetricsCards(_ snapshot: HorizonTargetSnapshot) -> some View {
+        observabilityCard(title: "Horizon usage") {
+            if let usage = snapshot.usage {
+                metricRow("Calls", HorizonMetricsPresentation.compactCount(usage.calls))
+                metricRow("Actors", HorizonMetricsPresentation.compactCount(usage.uniqueActors))
+                metricRow("Errors", HorizonMetricsPresentation.errorRatePercent(usage.errorRate))
+                metricRow("p95", HorizonMetricsPresentation.p95Latency(usage.p95Ms))
+            } else {
+                Text(snapshot.usageError ?? "No usage")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            metricRow("Window", "24h")
+            Text(HorizonMetricsPresentation.timestampLabel(snapshot.fetchedAt))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        observabilityCard(title: "Horizon deploy") {
+            let status = snapshot.latestDeployment?.status
+            HStack {
+                Text("Status")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 6)
+                Text(HorizonMetricsPresentation.deploymentStatusLabel(status))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(horizonToneColor(HorizonMetricsPresentation.deploymentStatusTone(status)))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        horizonToneColor(HorizonMetricsPresentation.deploymentStatusTone(status)).opacity(0.14),
+                        in: Capsule()
+                    )
+            }
+            if let finished = snapshot.latestDeployment?.finishedAt ?? snapshot.latestDeployment?.createdAt {
+                metricRow("When", HorizonMetricsPresentation.timestampLabel(finished))
+            }
+            if let error = snapshot.latestDeployment?.error, !error.isEmpty {
+                Text(error)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .lineLimit(2)
+            } else if let deploymentError = snapshot.deploymentError {
+                Text(deploymentError)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            metricRow("Target", snapshot.target.environment ?? snapshot.target.slug)
+        }
+        observabilityCard(title: "Horizon tools") {
+            if snapshot.topTools.isEmpty {
+                Text(snapshot.toolsError ?? "No tool calls")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(snapshot.topTools.prefix(4)) { tool in
+                    metricRow(tool.name, "\(HorizonMetricsPresentation.compactCount(tool.calls))×")
+                }
+            }
+        }
+        observabilityCard(title: "Horizon volume") {
+            if let volume = snapshot.logVolume, !volume.buckets.isEmpty {
+                horizonSparkline(volume.buckets)
+                let requests = volume.buckets.reduce(0) { $0 + $1.requestCount }
+                let errors = volume.buckets.reduce(0) { $0 + $1.errorCount }
+                metricRow("Requests", HorizonMetricsPresentation.compactCount(requests))
+                metricRow("Errors", HorizonMetricsPresentation.compactCount(errors))
+            } else {
+                Text(snapshot.logVolumeError ?? "No volume")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func horizonSparkline(_ buckets: [HorizonLogVolumeBucket]) -> some View {
+        let peak = max(buckets.map(\.requestCount).max() ?? 0, 1)
+        return HStack(alignment: .bottom, spacing: 2) {
+            ForEach(buckets) { bucket in
+                let height = max(2, CGFloat(bucket.requestCount) / CGFloat(peak) * 28)
+                VStack(spacing: 1) {
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(Color.accentColor.opacity(0.75))
+                        .frame(height: height)
+                    if bucket.errorCount > 0 {
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(Color.orange)
+                            .frame(height: 3)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .frame(height: 32)
+        .accessibilityLabel("Horizon request volume")
+    }
+
+    private func horizonToneColor(_ tone: HorizonStatusTone) -> Color {
+        switch tone {
+        case .positive: return .green
+        case .warning: return .orange
+        case .negative: return .red
+        case .neutral: return .secondary
+        }
+    }
+
+    private func loadHorizonSnapshot() async {
+        horizonSnapshot = nil
+        horizonStatus = nil
+        guard vendorRow == nil else { return }
+        guard HorizonMetricsService.isConfigured else { return }
+        guard let endpointURL, !endpointURL.isEmpty else {
+            horizonStatus = "This node has no MCP endpoint to match."
+            return
+        }
+        horizonLoading = true
+        defer { horizonLoading = false }
+        do {
+            if let snapshot = try await HorizonMetricsService.snapshot(forEndpoint: endpointURL) {
+                horizonSnapshot = snapshot
+            } else {
+                horizonStatus = "No matching Horizon target for this endpoint."
+            }
+        } catch {
+            horizonStatus = HorizonMetricsErrorCopy.display(error)
         }
     }
 

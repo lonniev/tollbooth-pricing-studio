@@ -241,6 +241,16 @@ final class KeychainServiceTests: XCTestCase {
         XCTAssertNil(KeychainService.loadOpenRouterAPIKey())
     }
 
+    func testHorizonAPIKeyRoundTrip() throws {
+        KeychainService.deleteHorizonAPIKey()
+        defer { KeychainService.deleteHorizonAPIKey() }
+
+        try KeychainService.saveHorizonAPIKey("fmcp_test_key")
+        XCTAssertEqual(KeychainService.loadHorizonAPIKey(), "fmcp_test_key")
+        KeychainService.deleteHorizonAPIKey()
+        XCTAssertNil(KeychainService.loadHorizonAPIKey())
+    }
+
     func testMigrateLegacyProviderAPIKeysRemovesOldSlotsOnce() {
         let defaults = UserDefaults(suiteName: "\(migrationDefaultsSuite).\(UUID().uuidString)")!
         defaults.removeObject(forKey: migrationFlag)
