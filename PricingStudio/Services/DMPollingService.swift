@@ -21,6 +21,12 @@ final class DMPollingService {
 
     private(set) var unreadCounts: [String: Int] = [:]
     private(set) var lastPollAt: Date?
+    /// Bumped whenever a decrypted DM reaches the inbox through the live
+    /// subscription path — silent historical backfill included. Unlike
+    /// `unreadCounts`, this is a display signal, not a notification signal:
+    /// the Messages tab uses it to re-read conversations for DMs that the
+    /// badge rules deliberately keep quiet (backfill, first-sight baseline).
+    private(set) var inboxRevision: Int = 0
     private(set) var pollCycle: Int = 0
     private(set) var subscriptionsActive: Bool = false
     private var isFirstPoll = true
@@ -288,6 +294,7 @@ final class DMPollingService {
                     await MainActor.run {
                         // Always deliver to ChatViewModel for live conversation update
                         self.onLiveDM?(npub, dm)
+                        self.inboxRevision += 1
                         if PaymentApproval.isConsentTraffic(content: dm.content, tags: dm.tags) {
                             Task {
                                 await PaymentApprovalCoordinator.shared.handleIncomingConsent(

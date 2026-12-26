@@ -959,6 +959,10 @@ struct ContentView: View {
     private func openMessagesFor(_ operatorNpub: String) {
         chatVM.selectedConversationId = operatorNpub
         detailTab = .messages
+        // The Messages tab may already be showing this identity, in which case
+        // its identity task does not re-run. Ask it to re-read the relays so a
+        // courier DM that landed while the list was empty shows up now.
+        chatVM.requestReload()
     }
 
     private var compactStatsOperator: Binding<Operator?> {
