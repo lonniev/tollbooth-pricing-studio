@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import PricingStudioCore
 
 /// Operator-initiated **deferred adoption** — "the courtship" (wheel 0.45.0).
 ///
@@ -22,6 +23,7 @@ struct SeekAdoptionSheet: View {
     @State private var selectedAuthority: Authority?
     @State private var note: String = ""
     @State private var status: Status = .idle
+    @FocusState private var noteFieldFocused: Bool
 
     enum Status: Equatable {
         case idle
@@ -42,6 +44,10 @@ struct SeekAdoptionSheet: View {
         case .failed(_, let asked): return asked
         default: return false
         }
+    }
+
+    private var inFlight: Bool {
+        status == .asking || status == .approving
     }
 
     /// The message of the current failure, or empty.
@@ -73,100 +79,78 @@ struct SeekAdoptionSheet: View {
         return URL(string: s)
     }
 
+    private var confirmTitle: String {
+        if case .failed = status { return "Retry" }
+        return "Request"
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(operatorTarget.displayName)
-                            .font(.headline)
-                        Text(operatorTarget.npub)
-                            .font(.caption)
-                            .monospaced()
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                } header: {
-                    Text("Operator seeking adoption")
-                } footer: {
-                    if operatorEndpoint == nil {
-                        Text("This operator has no MCP endpoint URL. Set its public URL in Edit Operator before requesting adoption.")
-                            .foregroundStyle(.orange)
-                    }
-                }
-
-                Section {
-                    if authorities.isEmpty {
-                        Text("No Authorities added yet. Add an Authority first.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(authorities) { auth in
-                            Button {
-                                selectedAuthority = auth
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(auth.displayName)
-                                            .font(.subheadline)
-                                        Text(String(auth.npub.prefix(20)) + "…")
-                                            .font(.caption)
-                                            .monospaced()
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    if selectedAuthority?.npub == auth.npub {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .foregroundStyle(.green)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(isSuccess)
+            VStack(spacing: 0) {
+                statusBanner
+                Form {
+                    Section {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(operatorTarget.displayName)
+                                .font(.headline)
+                            Text(operatorTarget.npub)
+                                .font(.caption)
+                                .monospaced()
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            AdoptionEndpointCaption(url: operatorTarget.mcpEndpointURL)
+                        }
+                    } header: {
+                        Text("Operator seeking adoption")
+                    } footer: {
+                        if operatorEndpoint == nil {
+                            Text("This operator has no MCP endpoint URL. Set its public URL in Edit Operator before requesting adoption.")
+                                .foregroundStyle(.orange)
                         }
                     }
-                } header: {
-                    Text("Choose an Authority to request adoption from")
-                }
 
-                if !isSuccess {
                     Section {
-                        TextField("Note to the Authority owner (optional)", text: $note, axis: .vertical)
-                            .lineLimit(1...3)
-                    }
-                }
-
-                if let steps {
-                    Section {
-                        AdoptionStepsView(ask: steps.ask, approve: steps.approve)
-                        if status == .asked || status == .failed(failureText, asked: true) {
-                            if canApproveHere, let auth = selectedAuthority {
+                        if authorities.isEmpty {
+                            Text("No Authorities added yet. Add an Authority first.")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(authorities) { auth in
                                 Button {
-                                    Task { await approve(as: auth) }
+                                    selectedAuthority = auth
                                 } label: {
-                                    Label("Approve now as \(auth.displayName)", systemImage: "checkmark.seal")
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(auth.displayName)
+                                                .font(.subheadline)
+                                            Text(String(auth.npub.prefix(20)) + "…")
+                                                .font(.caption)
+                                                .monospaced()
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        if selectedAuthority?.npub == auth.npub {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .foregroundStyle(.green)
+                                        }
+                                    }
                                 }
-                                .accessibilityIdentifier("approveAdoptionHereButton")
-                            } else {
-                                Text("It waits in **\(selectedAuthority?.displayName ?? "the Authority")**'s Pending Requests.")
-                                    .font(.subheadline)
+                                .buttonStyle(.plain)
+                                .disabled(isSuccess || inFlight)
                             }
                         }
-                        if status == .approved {
-                            Text("**\(operatorTarget.displayName)** is adopted by **\(selectedAuthority?.displayName ?? "the Authority")**.")
-                                .font(.subheadline)
-                        }
+                    } header: {
+                        Text("Choose an Authority to request adoption from")
                     }
-                }
 
-                if case .failed(let error, _) = status {
-                    Section {
-                        Label("Request failed", systemImage: "xmark.circle.fill")
-                            .foregroundStyle(.red)
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    if !isSuccess {
+                        Section {
+                            TextField("Note to the Authority owner (optional)", text: $note, axis: .vertical)
+                                .lineLimit(1...3)
+                                .focused($noteFieldFocused)
+                                .disabled(inFlight)
+                        }
                     }
                 }
             }
@@ -177,11 +161,15 @@ struct SeekAdoptionSheet: View {
                 }
                 if !isSuccess {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Request") {
+                        AdoptionConfirmToolbarButton(
+                            title: confirmTitle,
+                            inFlight: inFlight,
+                            disabled: selectedAuthority == nil || operatorEndpoint == nil
+                        ) {
+                            noteFieldFocused = false
                             guard let auth = selectedAuthority else { return }
                             Task { await sendRequest(to: auth) }
                         }
-                        .disabled(selectedAuthority == nil || operatorEndpoint == nil || status == .asking)
                     }
                 }
             }
@@ -191,7 +179,75 @@ struct SeekAdoptionSheet: View {
         }
     }
 
+    @ViewBuilder
+    private var statusBanner: some View {
+        switch status {
+        case .idle:
+            EmptyView()
+        case .asking:
+            AdoptionSheetStatusBanner(
+                tone: .running,
+                headline: "Asking \(selectedAuthority?.displayName ?? "the Authority")…",
+                steps: steps
+            )
+        case .asked:
+            AdoptionSheetStatusBanner(
+                tone: .success,
+                headline: "Request sent",
+                detail: canApproveHere
+                    ? nil
+                    : "It waits in \(selectedAuthority?.displayName ?? "the Authority")'s Pending Requests.",
+                steps: steps
+            ) {
+                if canApproveHere, let auth = selectedAuthority {
+                    Button {
+                        Task { await approve(as: auth) }
+                    } label: {
+                        Label("Approve now as \(auth.displayName)", systemImage: "checkmark.seal")
+                    }
+                    .accessibilityIdentifier("approveAdoptionHereButton")
+                }
+            }
+        case .approving:
+            AdoptionSheetStatusBanner(
+                tone: .running,
+                headline: "Approving as \(selectedAuthority?.displayName ?? "the Authority")…",
+                steps: steps
+            )
+        case .approved:
+            AdoptionSheetStatusBanner(
+                tone: .success,
+                headline: "Adopted",
+                detail: "\(operatorTarget.displayName) is adopted by \(selectedAuthority?.displayName ?? "the Authority").",
+                steps: steps
+            )
+        case .failed(let error, let asked):
+            AdoptionSheetStatusBanner(
+                tone: .failure,
+                headline: "Request failed",
+                detail: error,
+                steps: steps,
+                retryTitle: asked ? nil : "Retry",
+                onRetry: asked ? nil : {
+                    noteFieldFocused = false
+                    guard let auth = selectedAuthority else { return }
+                    Task { await sendRequest(to: auth) }
+                }
+            ) {
+                if asked, canApproveHere, let auth = selectedAuthority {
+                    Button {
+                        Task { await approve(as: auth) }
+                    } label: {
+                        Label("Retry approve as \(auth.displayName)", systemImage: "checkmark.seal")
+                    }
+                    .accessibilityIdentifier("approveAdoptionHereButton")
+                }
+            }
+        }
+    }
+
     private func sendRequest(to authority: Authority) async {
+        noteFieldFocused = false
         guard let endpoint = operatorEndpoint else {
             status = .failed("Operator has no MCP endpoint URL.", asked: false)
             return
@@ -207,7 +263,14 @@ struct SeekAdoptionSheet: View {
             )
             status = .asked
         } catch {
-            status = .failed(error.localizedDescription, asked: false)
+            status = .failed(
+                AdoptionErrorCopy.display(
+                    error,
+                    endpointURL: operatorTarget.mcpEndpointURL,
+                    party: .operator
+                ),
+                asked: false
+            )
         }
     }
 
@@ -232,7 +295,14 @@ struct SeekAdoptionSheet: View {
             }
             status = .approved
         } catch {
-            status = .failed(error.localizedDescription, asked: true)
+            status = .failed(
+                AdoptionErrorCopy.display(
+                    error,
+                    endpointURL: endpointString,
+                    party: .authority
+                ),
+                asked: true
+            )
         }
     }
 }

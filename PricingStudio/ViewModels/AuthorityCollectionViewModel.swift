@@ -1,6 +1,7 @@
 import Foundation
 import SwiftData
 import SwiftUI
+import PricingStudioCore
 
 @MainActor
 @Observable
@@ -270,10 +271,24 @@ final class AuthorityCollectionViewModel {
                 let npub = extras["authority_npub"] ?? authority.npub
                 adoptionStatus = .needsAuthorityProof(npub: npub)
             default:
-                adoptionStatus = .failed(message)
+                let asked = adoptionStatus == .approving
+                adoptionStatus = .failed(
+                    AdoptionErrorCopy.display(
+                        message,
+                        endpointURL: asked ? authority.mcpEndpointURL : operatorToAdopt.mcpEndpointURL,
+                        party: asked ? .authority : .operator
+                    )
+                )
             }
         } catch {
-            adoptionStatus = .failed(error.localizedDescription)
+            let asked = adoptionStatus == .approving
+            adoptionStatus = .failed(
+                AdoptionErrorCopy.display(
+                    error,
+                    endpointURL: asked ? authority.mcpEndpointURL : operatorToAdopt.mcpEndpointURL,
+                    party: asked ? .authority : .operator
+                )
+            )
         }
     }
 
@@ -316,7 +331,9 @@ final class AuthorityCollectionViewModel {
             pendingNonce = challenge.nonce
             adoptionStatus = .acquiringProof(npub: npub, phase: .awaitingReply)
         } catch {
-            adoptionStatus = .failed("Failed to send proof challenge: \(error.localizedDescription)")
+            adoptionStatus = .failed(
+                "Failed to send proof challenge: \(AdoptionErrorCopy.display(error, endpointURL: authority.mcpEndpointURL, party: .authority))"
+            )
         }
     }
 
@@ -348,7 +365,9 @@ final class AuthorityCollectionViewModel {
                 context: context
             )
         } catch {
-            adoptionStatus = .failed("Verification failed: \(error.localizedDescription)")
+            adoptionStatus = .failed(
+                "Verification failed: \(AdoptionErrorCopy.display(error, endpointURL: authority.mcpEndpointURL, party: .authority))"
+            )
         }
     }
 

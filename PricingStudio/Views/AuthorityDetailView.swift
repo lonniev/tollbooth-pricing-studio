@@ -1521,81 +1521,60 @@ private struct AdoptOperatorSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    if unclaimedOperators.isEmpty {
-                        Text("All operators are already claimed.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Picker("Operator", selection: $selectedOperator) {
-                            Text("Select an operator…").tag(nil as Operator?)
-                            ForEach(unclaimedOperators) { op in
-                                Text(op.displayName).tag(op as Operator?)
+            VStack(spacing: 0) {
+                adoptStatusBanner
+                Form {
+                    Section {
+                        if unclaimedOperators.isEmpty {
+                            Text("All operators are already claimed.")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Picker("Operator", selection: $selectedOperator) {
+                                Text("Select an operator…").tag(nil as Operator?)
+                                ForEach(unclaimedOperators) { op in
+                                    Text(op.displayName).tag(op as Operator?)
+                                }
                             }
+                            .disabled(isAdoptionInFlight)
+                        }
+                    } header: {
+                        Text("Choose an unclaimed operator to register with \(authority.displayName)")
+                    } footer: {
+                        AdoptionEndpointCaption(url: selectedOperator?.mcpEndpointURL)
+                    }
+
+                    // --- Proof acquisition flow ----------------------------------
+                    // When the Authority's wheel needs its owner's npub proven,
+                    // surface a remedy path instead of dead-ending.
+                    // Shared with the Pending Requests queue via ProofConsentSection.
+                    if case .needsAuthorityProof(let npub) = authorityVM.adoptionStatus {
+                        Section {
+                            ProofConsentSection(
+                                kind: "Authority",
+                                npub: npub,
+                                explanation: "The Authority’s wheel needs cryptographic proof that you hold the Authority’s nsec before it will adopt this operator.",
+                                phase: nil,
+                                onAcquire: { await retryAcquire(npub: npub) },
+                                onVerify: { await retryVerify(npub: npub) }
+                            )
+                        } header: {
+                            Text("Proof needed to continue")
                         }
                     }
-                } header: {
-                    Text("Choose an unclaimed operator to register with \(authority.displayName)")
-                }
 
-                if authorityVM.adoptionStatus == .asking {
-                    Section { AdoptionStepsView(ask: .running, approve: .pending) }
-                }
-                if authorityVM.adoptionStatus == .approving {
-                    Section { AdoptionStepsView(ask: .done, approve: .running) }
-                }
-
-                if case .success(let message) = authorityVM.adoptionStatus {
-                    Section {
-                        Label("Registration successful", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                        Text(message)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                if case .failed(let error) = authorityVM.adoptionStatus {
-                    Section {
-                        Label("Registration failed", systemImage: "xmark.circle.fill")
-                            .foregroundStyle(.red)
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                // --- Proof acquisition flow ----------------------------------
-                // When the Authority's wheel needs its owner's npub proven,
-                // surface a remedy path instead of dead-ending.
-                // Shared with the Pending Requests queue via ProofConsentSection.
-                if case .needsAuthorityProof(let npub) = authorityVM.adoptionStatus {
-                    Section {
-                        ProofConsentSection(
-                            kind: "Authority",
-                            npub: npub,
-                            explanation: "The Authority’s wheel needs cryptographic proof that you hold the Authority’s nsec before it will adopt this operator.",
-                            phase: nil,
-                            onAcquire: { await retryAcquire(npub: npub) },
-                            onVerify: { await retryVerify(npub: npub) }
-                        )
-                    } header: {
-                        Text("Proof needed to continue")
-                    }
-                }
-
-                if case .acquiringProof(let npub, let phase) = authorityVM.adoptionStatus {
-                    Section {
-                        ProofConsentSection(
-                            kind: "Authority",
-                            npub: npub,
-                            explanation: "",
-                            phase: phase,
-                            onAcquire: { await retryAcquire(npub: npub) },
-                            onVerify: { await retryVerify(npub: npub) }
-                        )
-                    } header: {
-                        Text("Acquiring proof")
+                    if case .acquiringProof(let npub, let phase) = authorityVM.adoptionStatus {
+                        Section {
+                            ProofConsentSection(
+                                kind: "Authority",
+                                npub: npub,
+                                explanation: "",
+                                phase: phase,
+                                onAcquire: { await retryAcquire(npub: npub) },
+                                onVerify: { await retryVerify(npub: npub) }
+                            )
+                        } header: {
+                            Text("Acquiring proof")
+                        }
                     }
                 }
             }
@@ -1605,7 +1584,11 @@ private struct AdoptOperatorSheet: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Adopt") {
+                    AdoptionConfirmToolbarButton(
+                        title: adoptConfirmTitle,
+                        inFlight: isAdoptionInFlight,
+                        disabled: selectedOperator == nil
+                    ) {
                         guard let op = selectedOperator else { return }
                         Task {
                             await authorityVM.adoptOperator(
@@ -1615,9 +1598,57 @@ private struct AdoptOperatorSheet: View {
                             )
                         }
                     }
-                    .disabled(selectedOperator == nil || isAdoptionInFlight)
                 }
             }
+        }
+    }
+
+    private var adoptConfirmTitle: String {
+        if case .failed = authorityVM.adoptionStatus { return "Retry" }
+        return "Adopt"
+    }
+
+    @ViewBuilder
+    private var adoptStatusBanner: some View {
+        switch authorityVM.adoptionStatus {
+        case .idle, .needsAuthorityProof, .acquiringProof:
+            EmptyView()
+        case .asking:
+            AdoptionSheetStatusBanner(
+                tone: .running,
+                headline: "Asking \(selectedOperator?.displayName ?? "the operator")…",
+                steps: (ask: .running, approve: .pending)
+            )
+        case .approving:
+            AdoptionSheetStatusBanner(
+                tone: .running,
+                headline: "Approving as \(authority.displayName)…",
+                steps: (ask: .done, approve: .running)
+            )
+        case .success(let message):
+            AdoptionSheetStatusBanner(
+                tone: .success,
+                headline: "Registration successful",
+                detail: message,
+                steps: (ask: .done, approve: .done)
+            )
+        case .failed(let error):
+            AdoptionSheetStatusBanner(
+                tone: .failure,
+                headline: "Registration failed",
+                detail: error,
+                retryTitle: "Retry",
+                onRetry: {
+                    guard let op = selectedOperator else { return }
+                    Task {
+                        await authorityVM.adoptOperator(
+                            authority: authority,
+                            operatorToAdopt: op,
+                            context: modelContext
+                        )
+                    }
+                }
+            )
         }
     }
 

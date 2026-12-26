@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import PricingStudioCore
 
 /// Asks the sponsoring Authority to change an Operator's community registry entry
 /// (service URL, display name). The operator asks; the Authority's owner approves.
@@ -15,6 +16,8 @@ struct EditOperatorRegistrationSheet: View {
     /// proof_token (nonce) from request_npub_proof, passed to the matching
     /// receive_npub_proof so the wheel can resolve the pinned relay.
     @State private var nonce: String = ""
+    private enum Field: Hashable { case url, name }
+    @FocusState private var focusedField: Field?
 
     enum UpdateStatus: Equatable {
         case idle
@@ -69,104 +72,81 @@ struct EditOperatorRegistrationSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(operatorTarget.displayName)
-                            .font(.headline)
-                        Text(operatorTarget.npub)
-                            .font(.caption)
-                            .monospaced()
-                            .foregroundStyle(.secondary)
-                    }
-                } header: {
-                    Text("Operator")
-                }
-
-                Section {
-                    TextField("MCP Endpoint URL", text: $serviceURL)
-                        .textContentType(.URL)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .monospaced()
-                        .font(.caption)
-                } header: {
-                    Text("Service URL")
-                } footer: {
-                    Text("The public MCP endpoint for this operator (e.g. https://my-service.fastmcp.app/mcp)")
-                }
-
-                Section {
-                    TextField("Display Name", text: $displayName)
-                } header: {
-                    Text("Display Name")
-                } footer: {
-                    Text("Human-readable name shown in the community registry")
-                }
-
-                if let auth = sponsoringAuthority {
+            VStack(spacing: 0) {
+                updateStatusBanner
+                Form {
                     Section {
-                        HStack {
-                            Text(auth.displayName)
-                                .font(.subheadline)
-                            Spacer()
-                            Text(String(auth.npub.prefix(20)) + "...")
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(operatorTarget.displayName)
+                                .font(.headline)
+                            Text(operatorTarget.npub)
                                 .font(.caption)
                                 .monospaced()
                                 .foregroundStyle(.secondary)
+                            AdoptionEndpointCaption(url: serviceURL.isEmpty ? operatorTarget.mcpEndpointURL : serviceURL)
                         }
                     } header: {
-                        Text("Sponsoring Authority")
+                        Text("Operator")
                     }
-                } else {
-                    Section {
-                        Text("No sponsoring Authority found. The operator must be registered with an Authority before updating.")
-                            .foregroundStyle(.secondary)
-                    }
-                }
 
-                if case .updating = status {
                     Section {
-                        HStack {
-                            ProgressView()
-                            Text("Requesting update...")
+                        TextField("MCP Endpoint URL", text: $serviceURL)
+                            .textContentType(.URL)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .monospaced()
+                            .font(.caption)
+                            .focused($focusedField, equals: .url)
+                            .disabled(isUpdateInFlight)
+                    } header: {
+                        Text("Service URL")
+                    } footer: {
+                        Text("The public MCP endpoint for this operator (e.g. https://my-service.fastmcp.app/mcp)")
+                    }
+
+                    Section {
+                        TextField("Display Name", text: $displayName)
+                            .focused($focusedField, equals: .name)
+                            .disabled(isUpdateInFlight)
+                    } header: {
+                        Text("Display Name")
+                    } footer: {
+                        Text("Human-readable name shown in the community registry")
+                    }
+
+                    if let auth = sponsoringAuthority {
+                        Section {
+                            HStack {
+                                Text(auth.displayName)
+                                    .font(.subheadline)
+                                Spacer()
+                                Text(String(auth.npub.prefix(20)) + "...")
+                                    .font(.caption)
+                                    .monospaced()
+                                    .foregroundStyle(.secondary)
+                            }
+                        } header: {
+                            Text("Sponsoring Authority")
+                        }
+                    } else {
+                        Section {
+                            Text("No sponsoring Authority found. The operator must be registered with an Authority before updating.")
                                 .foregroundStyle(.secondary)
                         }
                     }
-                }
 
-                if case .success(let msg) = status {
-                    Section {
-                        Label("Requested", systemImage: "hourglass")
-                            .font(.headline)
-                            .foregroundStyle(.green)
-                        Text(msg)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    // --- Proof acquisition remedy --------------------------------
+                    if case .needsOperatorProof(let npub) = status {
+                        proofRemedySection(
+                            kind: "Operator",
+                            npub: npub,
+                            explanation: "The Authority needs to know this request comes from the operator."
+                        )
                     }
-                }
 
-                if case .failed(let error) = status {
-                    Section {
-                        Label("Update failed", systemImage: "xmark.circle.fill")
-                            .foregroundStyle(.red)
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    if case .acquiringProof(let npub, let phase) = status {
+                        proofAcquisitionInProgressSection(npub: npub, phase: phase)
                     }
-                }
-
-                // --- Proof acquisition remedy --------------------------------
-                if case .needsOperatorProof(let npub) = status {
-                    proofRemedySection(
-                        kind: "Operator",
-                        npub: npub,
-                        explanation: "The Authority needs to know this request comes from the operator."
-                    )
-                }
-
-                if case .acquiringProof(let npub, let phase) = status {
-                    proofAcquisitionInProgressSection(npub: npub, phase: phase)
                 }
             }
             .navigationTitle(isSuccess ? "Update Requested" : "Edit Registration")
@@ -180,14 +160,15 @@ struct EditOperatorRegistrationSheet: View {
                 }
                 if !isSuccess {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Request") {
+                        AdoptionConfirmToolbarButton(
+                            title: updateConfirmTitle,
+                            inFlight: isUpdateInFlight,
+                            disabled: sponsoringAuthority == nil ||
+                                (serviceURL.isEmpty && displayName.isEmpty)
+                        ) {
+                            focusedField = nil
                             Task { await performUpdate() }
                         }
-                        .disabled(
-                            sponsoringAuthority == nil ||
-                            (serviceURL.isEmpty && displayName.isEmpty) ||
-                            isUpdateInFlight
-                        )
                     }
                 }
             }
@@ -198,7 +179,43 @@ struct EditOperatorRegistrationSheet: View {
         }
     }
 
+    private var updateConfirmTitle: String {
+        if case .failed = status { return "Retry" }
+        return "Request"
+    }
+
+    @ViewBuilder
+    private var updateStatusBanner: some View {
+        switch status {
+        case .idle, .needsOperatorProof, .acquiringProof:
+            EmptyView()
+        case .updating:
+            AdoptionSheetStatusBanner(
+                tone: .running,
+                headline: "Requesting update…"
+            )
+        case .success(let msg):
+            AdoptionSheetStatusBanner(
+                tone: .success,
+                headline: "Requested",
+                detail: msg
+            )
+        case .failed(let error):
+            AdoptionSheetStatusBanner(
+                tone: .failure,
+                headline: "Update failed",
+                detail: error,
+                retryTitle: "Retry",
+                onRetry: {
+                    focusedField = nil
+                    Task { await performUpdate() }
+                }
+            )
+        }
+    }
+
     private func performUpdate() async {
+        focusedField = nil
         guard let authority = sponsoringAuthority,
               let endpointString = authority.mcpEndpointURL,
               let endpointURL = URL(string: endpointString) else {
@@ -232,10 +249,22 @@ struct EditOperatorRegistrationSheet: View {
             case "proof_required", "proof_invalid", "proof_refresh_needed":
                 status = .needsOperatorProof(npub: operatorTarget.npub)
             default:
-                status = .failed(message)
+                status = .failed(
+                    AdoptionErrorCopy.display(
+                        message,
+                        endpointURL: endpointString,
+                        party: .authority
+                    )
+                )
             }
         } catch {
-            status = .failed(error.localizedDescription)
+            status = .failed(
+                AdoptionErrorCopy.display(
+                    error,
+                    endpointURL: endpointString,
+                    party: .authority
+                )
+            )
         }
     }
 
@@ -344,7 +373,9 @@ struct EditOperatorRegistrationSheet: View {
             nonce = challenge.nonce
             status = .acquiringProof(npub: npub, phase: .awaitingReply)
         } catch {
-            status = .failed("Failed to send proof challenge: \(error.localizedDescription)")
+            status = .failed(
+                "Failed to send proof challenge: \(AdoptionErrorCopy.display(error, endpointURL: endpointURL.absoluteString, party: .authority))"
+            )
         }
     }
 
@@ -368,7 +399,9 @@ struct EditOperatorRegistrationSheet: View {
             )
             await performUpdate()
         } catch {
-            status = .failed("Verification failed: \(error.localizedDescription)")
+            status = .failed(
+                "Verification failed: \(AdoptionErrorCopy.display(error, endpointURL: endpointURL.absoluteString, party: .authority))"
+            )
         }
     }
 }

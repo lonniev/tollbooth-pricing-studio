@@ -1,0 +1,1 @@
+- Request Adoption, Register Operator, Adopt Operator, and Edit Registration now pin progress and failures above the form, show a toolbar spinner while the MCP call is in flight, and turn unreachable hosts, timeouts, and raw JSON into short Retry-ready copy. The operator MCP URL is visible on the sheet so a wrong FastMCP endpoint is obvious before and after Request.
