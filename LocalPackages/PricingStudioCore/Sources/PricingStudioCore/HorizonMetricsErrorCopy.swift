@@ -25,6 +25,9 @@ public enum HorizonMetricsErrorCopy {
     public static let rateLimited = "Horizon rate limit reached. Wait a moment and try again."
     public static let decodingError = "Horizon returned a response Pricing Studio could not read."
     public static let networkError = "Could not reach Horizon. Try again in a moment."
+    public static let billingForbidden = "This Horizon key cannot read billing."
+    public static let billingNotFound = "No Horizon billing record for this organization."
+    public static let invoiceNotFound = "No upcoming Horizon invoice."
 
     public static func display(_ error: HorizonMetricsError) -> String {
         switch error {
@@ -73,6 +76,22 @@ public enum HorizonMetricsErrorCopy {
             return display(horizon)
         }
         return display(error.localizedDescription, fallback: fallback)
+    }
+
+    /// Billing routes are often 403/404 for member keys and free plans.
+    /// Keep that copy specific so the inspector never shows raw JSON.
+    public static func billingDisplay(_ error: Error, invoice: Bool = false) -> String {
+        if let horizon = error as? HorizonMetricsError {
+            switch horizon {
+            case .forbidden:
+                return billingForbidden
+            case .notFound:
+                return invoice ? invoiceNotFound : billingNotFound
+            default:
+                return display(horizon)
+            }
+        }
+        return display(error, fallback: invoice ? invoiceNotFound : billingNotFound)
     }
 
     /// Strip API keys and Bearer tokens from any string that might be shown or logged.

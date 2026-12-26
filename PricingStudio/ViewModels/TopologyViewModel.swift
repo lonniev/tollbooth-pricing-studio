@@ -85,6 +85,9 @@ final class TopologyViewModel {
     private(set) var horizonCatalogResolved = false
     /// Calm Horizon catalog failure copy. Never raw JSON.
     private(set) var horizonCatalogFailure: String?
+    /// Bumped when Horizon catalog or metrics caches are force-refreshed so
+    /// the vendor inspector reloads billing and fleet snapshots.
+    private(set) var horizonInspectorEpoch = 0
     private var pollGeneration = 0
     private var lastOperators: [Operator] = []
     private let vitalsSurvey = TopologyVitalsSurvey()
@@ -219,6 +222,8 @@ final class TopologyViewModel {
             authorities: authorities,
             forceVendorRefresh: AuthorityReadRefresh.forceRefresh(for: .manual)
         )
+        await HorizonMetricsService.invalidateSnapshots()
+        horizonInspectorEpoch += 1
         await refreshHorizonCatalog(operators: operators, force: true)
     }
 
@@ -238,6 +243,8 @@ final class TopologyViewModel {
     func refreshAfterHorizonCredentialsChanged(operators: [Operator]) async {
         lastOperators = operators
         await HorizonMetricsService.invalidateCatalog()
+        await HorizonMetricsService.invalidateSnapshots()
+        horizonInspectorEpoch += 1
         await refreshHorizonCatalog(operators: operators, force: true)
     }
 
@@ -266,6 +273,10 @@ final class TopologyViewModel {
             )
             horizonCatalogResolved = true
             horizonCatalogFailure = nil
+            if force {
+                await HorizonMetricsService.invalidateSnapshots()
+                horizonInspectorEpoch += 1
+            }
         } catch {
             let copy = HorizonMetricsErrorCopy.display(error)
             horizonCatalogFailure = copy
@@ -495,7 +506,31 @@ final class TopologyViewModel {
             catalogResolved: horizonCatalogResolved,
             catalog: horizonCatalog,
             matchCount: horizonMatches.count,
-            failureMessage: horizonCatalogFailure
+            failureMessage: horizonCatalogFailure,
+            matches: horizonMatches
+        )
+    }
+
+    var operatorDisplayNames: [String: String] {
+        var names: [String: String] = [:]
+        for operatorNode in lastOperators {
+            names[operatorNode.npub] = operatorNode.displayName
+        }
+        return names
+    }
+
+    func billedHorizonUsdByOperatorId() -> [String: Double] {
+        let row = vendorSpend?.vendor(id: HorizonTopology.vendorKey)
+        let operators = lastOperators.map { op in
+            (
+                id: op.npub,
+                slug: vitalsByNpub[op.npub]?.slug,
+                displayName: op.displayName
+            )
+        }
+        return HorizonFleetAggregator.billedUsdByOperatorId(
+            byOperator: row?.byOperator ?? [:],
+            operators: operators
         )
     }
 

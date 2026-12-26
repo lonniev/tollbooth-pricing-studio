@@ -50,6 +50,7 @@ final class HorizonMetricsPresentationTests: XCTestCase {
         XCTAssertEqual(HorizonMetricsPresentation.invoiceAmountUSD("12.50"), "$12.50")
         XCTAssertEqual(HorizonMetricsPresentation.invoiceAmountUSD(""), "—")
         XCTAssertEqual(HorizonMetricsPresentation.invoiceAmountUSD("1250"), "$1.2k")
+        XCTAssertEqual(HorizonMetricsPresentation.billingPlanLabel("ENTERPRISE"), "Enterprise")
     }
 
     func testErrorCopyNeverLeaksJSONOrApiKey() {

@@ -104,6 +104,14 @@ struct NetworkTopologyView: View {
                 horizonVendorStatus: node.id == HorizonTopology.topologyVendorId
                     ? topologyVM.horizonVendorInspectorStatus
                     : nil,
+                horizonMatches: node.id == HorizonTopology.topologyVendorId
+                    ? topologyVM.horizonMatches
+                    : [],
+                operatorDisplayNames: topologyVM.operatorDisplayNames,
+                billedHorizonUsdByOperatorId: node.id == HorizonTopology.topologyVendorId
+                    ? topologyVM.billedHorizonUsdByOperatorId()
+                    : [:],
+                horizonInspectorEpoch: topologyVM.horizonInspectorEpoch,
                 operatorSlug: topologyVM.vitalsByNpub[node.id]?.slug,
                 isAuthorityNode: isAuthority,
                 childOperatorSpend: isAuthority ? authorityChildSpend(for: node) : [],
