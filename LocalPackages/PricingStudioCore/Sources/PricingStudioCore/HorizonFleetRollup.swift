@@ -179,7 +179,7 @@ public enum HorizonFleetAggregator {
             var calls = 0
             var errorRate = 0.0
             var p95: Double?
-            var usageMissing = snapshot.usage == nil
+            let usageMissing = snapshot.usage == nil
             if let usage = snapshot.usage {
                 usageReported += 1
                 calls = max(0, usage.calls)

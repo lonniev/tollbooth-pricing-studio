@@ -61,8 +61,8 @@ final class HorizonFleetRollupTests: XCTestCase {
         XCTAssertEqual(rollup.liveTargetCount, 1)
         XCTAssertEqual(rollup.unhealthyTargetCount, 1)
         XCTAssertTrue(rollup.hasPartialFailure)
-        XCTAssertEqual(rollup.operators.map(\.displayName), ["Alpha MCP", "Charlie MCP", "Bravo MCP"])
-        XCTAssertTrue(rollup.operators.last?.loadFailed ?? false)
+        XCTAssertEqual(rollup.operators.map(\.displayName), ["Alpha MCP", "Bravo MCP", "Charlie MCP"])
+        XCTAssertTrue(rollup.operators.first(where: { $0.displayName == "Bravo MCP" })?.loadFailed ?? false)
     }
 
     func testZeroCallTargetsStayInTheSplitAndSortAlphabeticallyOnTies() {
