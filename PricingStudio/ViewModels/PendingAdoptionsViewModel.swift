@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import PricingStudioCore
 
 /// Owner-side review queue of an Authority's pending operator requests:
 /// adoptions, and updates to an operator's registry entry. The owner
@@ -64,9 +65,21 @@ final class PendingAdoptionsViewModel {
             // Missing owner consent is a guidance state, not a raw error.
             state = code == "authority_consent_required"
                 ? .error("Link this Authority’s nsec to review operator requests.")
-                : .error(message)
+                : .error(
+                    AdoptionErrorCopy.display(
+                        message,
+                        endpointURL: endpointURL.absoluteString,
+                        party: .authority
+                    )
+                )
         } catch {
-            state = .error(error.localizedDescription)
+            state = .error(
+                AdoptionErrorCopy.display(
+                    error,
+                    endpointURL: endpointURL.absoluteString,
+                    party: .authority
+                )
+            )
         }
     }
 
@@ -121,10 +134,22 @@ final class PendingAdoptionsViewModel {
                 clear(req.id)
                 await load(endpointURL: endpointURL, authorityNpub: authority.npub)
             default:
-                decisionStatus[req.id] = .failed(message)
+                decisionStatus[req.id] = .failed(
+                    AdoptionErrorCopy.display(
+                        message,
+                        endpointURL: authority.mcpEndpointURL,
+                        party: .authority
+                    )
+                )
             }
         } catch {
-            decisionStatus[req.id] = .failed(error.localizedDescription)
+            decisionStatus[req.id] = .failed(
+                AdoptionErrorCopy.display(
+                    error,
+                    endpointURL: authority.mcpEndpointURL,
+                    party: .authority
+                )
+            )
         }
     }
 
@@ -160,8 +185,9 @@ final class PendingAdoptionsViewModel {
             pendingNonce[req.id] = challenge.nonce
             decisionStatus[req.id] = .acquiringProof(npub: npub, phase: .awaitingReply)
         } catch {
-            decisionStatus[req.id] =
-                .failed("Failed to send proof challenge: \(error.localizedDescription)")
+            decisionStatus[req.id] = .failed(
+                "Failed to send proof challenge: \(AdoptionErrorCopy.display(error, endpointURL: authority.mcpEndpointURL, party: .authority))"
+            )
         }
     }
 
@@ -187,8 +213,9 @@ final class PendingAdoptionsViewModel {
             )
             await retryPendingDecision(on: req, authority: authority, context: context)
         } catch {
-            decisionStatus[req.id] =
-                .failed("Verification failed: \(error.localizedDescription)")
+            decisionStatus[req.id] = .failed(
+                "Verification failed: \(AdoptionErrorCopy.display(error, endpointURL: authority.mcpEndpointURL, party: .authority))"
+            )
         }
     }
 

@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import PricingStudioCore
 
 /// Inline operator registration / re-registration / Authority-switch sheet.
 ///
@@ -76,124 +77,93 @@ struct RegisterOperatorSheet: View {
     }
 
     private var confirmLabel: String {
+        if case .failed = status { return "Retry" }
         if currentAuthority == nil { return "Request" }
         return isSwitching ? "Switch" : "Re-register"
     }
 
+    private var operatorEndpointURL: String {
+        (operatorTarget as? Operator)?.mcpEndpointURL?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? operatorTarget.mcpEndpointURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? ""
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(operatorTarget.displayName)
-                            .font(.headline)
-                        Text(operatorTarget.npub)
-                            .font(.caption)
-                            .monospaced()
-                            .foregroundStyle(.secondary)
-                    }
-                } header: {
-                    Text("Operator")
-                }
-
-                if let cur = currentAuthority {
+            VStack(spacing: 0) {
+                statusBanner
+                Form {
                     Section {
-                        HStack {
-                            Text(cur.displayName)
-                                .font(.subheadline)
-                            Spacer()
-                            Text(String(cur.npub.prefix(20)) + "…")
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(operatorTarget.displayName)
+                                .font(.headline)
+                            Text(operatorTarget.npub)
                                 .font(.caption)
                                 .monospaced()
                                 .foregroundStyle(.secondary)
+                            AdoptionEndpointCaption(url: operatorEndpointURL)
                         }
                     } header: {
-                        Text("Currently registered with")
+                        Text("Operator")
                     } footer: {
-                        Text("Picking a different Authority below will deregister the operator from \(cur.displayName) first, then register with the new Authority. Picking the same Authority re-runs registration.")
-                    }
-                }
-
-                Section {
-                    if authorities.isEmpty {
-                        Text("No Authorities added yet. Add an Authority first.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(authorities) { auth in
-                            Button {
-                                selectedAuthority = auth
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(auth.displayName)
-                                            .font(.subheadline)
-                                        Text(String(auth.npub.prefix(20)) + "…")
-                                            .font(.caption)
-                                            .monospaced()
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    if selectedAuthority?.npub == auth.npub {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .foregroundStyle(.green)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
+                        if operatorEndpointURL.isEmpty {
+                            Text("This operator has no MCP endpoint URL. Set its public URL in Edit Operator before requesting adoption.")
+                                .foregroundStyle(.orange)
                         }
                     }
-                } header: {
-                    Text(currentAuthority == nil
-                         ? "Choose an Authority to adopt this Operator"
-                         : "Choose a target Authority")
-                }
 
-                if case .deregistering = status {
-                    Section {
-                        HStack {
-                            ProgressView()
-                            Text("Deregistering from \(currentAuthority?.displayName ?? "current Authority")…")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
-                if let steps {
-                    Section {
-                        AdoptionStepsView(ask: steps.ask, approve: steps.approve)
-                    }
-                }
-
-                if case .success = status {
-                    Section {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label("Registered", systemImage: "checkmark.circle.fill")
-                                .font(.headline)
-                                .foregroundStyle(.green)
-                            Text("**\(operatorTarget.displayName)** is now registered with **\(selectedAuthority?.displayName ?? "Authority")**.")
-                                .font(.subheadline)
-                            Text("The operator can now purchase credits and serve toll calls.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            if let warning = deregisterWarning {
-                                Divider()
-                                Label("Old Authority cleanup", systemImage: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(.orange)
-                                Text(warning)
+                    if let cur = currentAuthority {
+                        Section {
+                            HStack {
+                                Text(cur.displayName)
+                                    .font(.subheadline)
+                                Spacer()
+                                Text(String(cur.npub.prefix(20)) + "…")
                                     .font(.caption)
+                                    .monospaced()
                                     .foregroundStyle(.secondary)
                             }
+                        } header: {
+                            Text("Currently registered with")
+                        } footer: {
+                            Text("Picking a different Authority below will deregister the operator from \(cur.displayName) first, then register with the new Authority. Picking the same Authority re-runs registration.")
                         }
                     }
-                }
 
-                if case .failed(let error, _) = status {
                     Section {
-                        Label("Request failed", systemImage: "xmark.circle.fill")
-                            .foregroundStyle(.red)
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        if authorities.isEmpty {
+                            Text("No Authorities added yet. Add an Authority first.")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(authorities) { auth in
+                                Button {
+                                    selectedAuthority = auth
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(auth.displayName)
+                                                .font(.subheadline)
+                                            Text(String(auth.npub.prefix(20)) + "…")
+                                                .font(.caption)
+                                                .monospaced()
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        if selectedAuthority?.npub == auth.npub {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .foregroundStyle(.green)
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(inFlight || isSuccess)
+                            }
+                        }
+                    } header: {
+                        Text(currentAuthority == nil
+                             ? "Choose an Authority to adopt this Operator"
+                             : "Choose a target Authority")
                     }
                 }
             }
@@ -208,11 +178,14 @@ struct RegisterOperatorSheet: View {
                 }
                 if !isSuccess {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button(confirmLabel) {
+                        AdoptionConfirmToolbarButton(
+                            title: confirmLabel,
+                            inFlight: inFlight,
+                            disabled: selectedAuthority == nil
+                        ) {
                             guard let auth = selectedAuthority else { return }
                             Task { await runFlow(target: auth) }
                         }
-                        .disabled(selectedAuthority == nil || inFlight)
                     }
                 }
             }
@@ -220,6 +193,58 @@ struct RegisterOperatorSheet: View {
                 selectedAuthority = currentAuthority
             }
         }
+    }
+
+    @ViewBuilder
+    private var statusBanner: some View {
+        switch status {
+        case .idle:
+            EmptyView()
+        case .deregistering:
+            AdoptionSheetStatusBanner(
+                tone: .running,
+                headline: "Deregistering from \(currentAuthority?.displayName ?? "current Authority")…"
+            )
+        case .asking:
+            AdoptionSheetStatusBanner(
+                tone: .running,
+                headline: "Asking \(selectedAuthority?.displayName ?? "the Authority")…",
+                steps: steps.map { (ask: $0.ask, approve: Optional($0.approve)) }
+            )
+        case .approving:
+            AdoptionSheetStatusBanner(
+                tone: .running,
+                headline: "Approving as \(selectedAuthority?.displayName ?? "the Authority")…",
+                steps: steps.map { (ask: $0.ask, approve: Optional($0.approve)) }
+            )
+        case .success:
+            AdoptionSheetStatusBanner(
+                tone: .success,
+                headline: "Registered",
+                detail: successDetail,
+                steps: steps.map { (ask: $0.ask, approve: Optional($0.approve)) }
+            )
+        case .failed(let error, _):
+            AdoptionSheetStatusBanner(
+                tone: .failure,
+                headline: "Request failed",
+                detail: error,
+                steps: steps.map { (ask: $0.ask, approve: Optional($0.approve)) },
+                retryTitle: "Retry",
+                onRetry: {
+                    guard let auth = selectedAuthority else { return }
+                    Task { await runFlow(target: auth) }
+                }
+            )
+        }
+    }
+
+    private var successDetail: String {
+        var text = "\(operatorTarget.displayName) is now registered with \(selectedAuthority?.displayName ?? "Authority"). The operator can now purchase credits and serve toll calls."
+        if let warning = deregisterWarning {
+            text += " \(warning)"
+        }
+        return text
     }
 
     /// Orchestrates deregister-then-register when the user picks a different
@@ -262,7 +287,11 @@ struct RegisterOperatorSheet: View {
         } catch let MCPError.structuredError(code, _, _) {
             return code
         } catch {
-            return error.localizedDescription
+            return AdoptionErrorCopy.display(
+                error,
+                endpointURL: endpointString,
+                party: .authority
+            )
         }
     }
 
@@ -273,9 +302,8 @@ struct RegisterOperatorSheet: View {
             return
         }
 
-        let serviceURL = (operatorTarget as? Operator)?.mcpEndpointURL?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard let operatorEndpointURL = URL(string: serviceURL), !serviceURL.isEmpty else {
+        let serviceURL = operatorEndpointURL
+        guard let operatorEndpoint = URL(string: serviceURL), !serviceURL.isEmpty else {
             status = .failed("Set the operator's MCP endpoint URL first: it asks to be adopted from there.", asked: false)
             return
         }
@@ -285,7 +313,7 @@ struct RegisterOperatorSheet: View {
 
         do {
             let result = try await mcpService.callAdoptOperator(
-                operatorEndpointURL: operatorEndpointURL,
+                operatorEndpointURL: operatorEndpoint,
                 operatorNpub: operatorTarget.npub,
                 authorityEndpointURL: endpointURL,
                 authorityNpub: authority.npub,
@@ -301,7 +329,13 @@ struct RegisterOperatorSheet: View {
 
             status = .success(result)
         } catch {
-            status = .failed(error.localizedDescription, asked: status == .approving)
+            let asked = status == .approving
+            let party: AdoptionErrorCopy.Party = asked ? .authority : .operator
+            let url = asked ? endpointString : serviceURL
+            status = .failed(
+                AdoptionErrorCopy.display(error, endpointURL: url, party: party),
+                asked: asked
+            )
         }
     }
 }
