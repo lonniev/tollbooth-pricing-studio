@@ -30,10 +30,12 @@ final class NodeVitalsDecodingTests: XCTestCase {
         XCTAssertEqual(vitals.processCPUSeconds ?? 0, 0.42, accuracy: 0.0001)
         XCTAssertEqual(vitals.processUptimeSeconds ?? 0, 312.5, accuracy: 0.0001)
         XCTAssertEqual(vitals.processCPUPct ?? 0, (0.42 / 312.5) * 100, accuracy: 0.001)
-        XCTAssertEqual(vitals.vendors.count, 1)
-        XCTAssertEqual(vitals.vendors[0].host, "api.anthropic.com")
-        XCTAssertEqual(vitals.vendors[0].calls, 3)
-        XCTAssertEqual(vitals.vendors[0].durationSeconds, 4.5, accuracy: 0.0001)
+        XCTAssertEqual(Set(vitals.vendors.map(\.host)), ["api.anthropic.com", "openrouter.ai"])
+        guard let anthropic = vitals.vendors.first(where: { $0.host == "api.anthropic.com" }) else {
+            return XCTFail("expected api.anthropic.com vendor")
+        }
+        XCTAssertEqual(anthropic.calls, 3)
+        XCTAssertEqual(anthropic.durationSeconds, 4.5, accuracy: 0.0001)
         XCTAssertEqual(vitals.patronRevenueSatsPerDay, 420, accuracy: 0.01)
         XCTAssertEqual(vitals.pulse, .surge)
     }
@@ -49,8 +51,8 @@ final class NodeVitalsDecodingTests: XCTestCase {
         XCTAssertEqual(vitals.llmTokens, 128_400)
         XCTAssertEqual(vitals.neonQueries, 2200)
         XCTAssertEqual(vitals.processRSSMB ?? 0, 146, accuracy: 0.01)
-        XCTAssertEqual(vitals.vendors.count, 3)
-        XCTAssertEqual(Set(vitals.vendors.map(\.host)), ["api.neon.tech", "api.open-meteo.com", "api.openai.com"])
+        XCTAssertEqual(vitals.vendors.count, 4)
+        XCTAssertEqual(Set(vitals.vendors.map(\.host)), ["api.neon.tech", "api.open-meteo.com", "api.openai.com", "openrouter.ai"])
         XCTAssertEqual(vitals.patronRevenueSatsPerDay, 2460, accuracy: 0.01)
         XCTAssertEqual(vitals.wheelVersion, "0.141.0")
         XCTAssertEqual(vitals.pulse, .surge)
@@ -121,5 +123,63 @@ final class NodeVitalsDecodingTests: XCTestCase {
         """
         let vitals = NodeVitalsDecoder.decode(data: Data(json.utf8), nodeId: "npub1y")
         XCTAssertFalse(vitals.selfSensing)
+    }
+
+    func testLlmBySystemCreatesOpenRouterVendorWhenHttpHostsAreEmpty() {
+        let json = """
+        {
+          "slug": "excalibur",
+          "telemetry_version": 1,
+          "telemetry": {
+            "enabled": true,
+            "llm": {
+              "input_tokens": 10,
+              "output_tokens": 2,
+              "duration": { "count": 1, "sum": 0.4 },
+              "by_system": {
+                "openrouter": { "input_tokens": 10, "output_tokens": 2, "duration": { "count": 1, "sum": 0.4 } }
+              }
+            },
+            "http": { "hosts": {} }
+          }
+        }
+        """
+        let vitals = NodeVitalsDecoder.decode(data: Data(json.utf8), nodeId: "npub1ex")
+        XCTAssertTrue(vitals.selfSensing)
+        XCTAssertEqual(vitals.llmTokens, 12)
+        XCTAssertEqual(vitals.vendors.map(\.host), ["openrouter.ai"])
+        XCTAssertEqual(vitals.vendors[0].name, "openrouter")
+        XCTAssertEqual(
+            VendorEdgeFilter.resolvedVendorId(
+                host: vitals.vendors[0].host,
+                name: vitals.vendors[0].name,
+                canonicalize: true
+            ),
+            "vendor:openrouter"
+        )
+    }
+
+    func testDeclaredZeroCountOpenRouterHostCreatesVendor() {
+        let json = """
+        {
+          "slug": "excalibur",
+          "telemetry_version": 1,
+          "telemetry": {
+            "enabled": true,
+            "http": { "hosts": { "openrouter.ai": { "count": 0, "sum": 0.0 } } }
+          }
+        }
+        """
+        let vitals = NodeVitalsDecoder.decode(data: Data(json.utf8), nodeId: "npub1ex")
+        XCTAssertEqual(vitals.vendors.map(\.host), ["openrouter.ai"])
+        XCTAssertEqual(vitals.vendors[0].calls, 0)
+        XCTAssertEqual(
+            VendorEdgeFilter.resolvedVendorId(
+                host: vitals.vendors[0].host,
+                name: vitals.vendors[0].name,
+                canonicalize: true
+            ),
+            "vendor:openrouter"
+        )
     }
 }
