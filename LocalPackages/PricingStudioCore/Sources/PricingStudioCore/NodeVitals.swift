@@ -346,21 +346,53 @@ public enum NodeVitalsDecoder {
     }
 
     private static func decodeVendors(_ telemetry: [String: Any]) -> [VendorBill] {
+        var bills: [VendorBill] = []
+        var seenHosts = Set<String>()
         if let http = dict(telemetry["http"]), let hosts = dict(http["hosts"]) {
-            return hosts.keys.sorted().compactMap { host in
-                guard !host.isEmpty, let row = dict(hosts[host]) else { return nil }
+            for host in hosts.keys.sorted() {
+                guard !host.isEmpty, let row = dict(hosts[host]) else { continue }
                 let count = int(row["count"]) ?? 0
                 let duration = double(row["sum"]) ?? 0
-                return VendorBill(
+                bills.append(VendorBill(
                     host: host,
                     name: host,
                     calls: count,
                     costSats: 0,
                     durationSeconds: duration
-                )
+                ))
+                seenHosts.insert(host.lowercased())
             }
         }
-        return []
+        // `llm_call.ask` records the provider on `llm.by_system` even when the
+        // HTTP instrumentor missed the host. Map those systems onto the same
+        // Layer 1 vendor list so an OpenRouter generation still draws an edge.
+        if let llm = dict(telemetry["llm"]), let bySystem = dict(llm["by_system"]) {
+            for system in bySystem.keys.sorted() {
+                guard let host = llmVendorHost(forSystem: system) else { continue }
+                if seenHosts.contains(host) { continue }
+                let row = dict(bySystem[system]) ?? [:]
+                let duration = dict(row["duration"]) ?? [:]
+                bills.append(VendorBill(
+                    host: host,
+                    name: system,
+                    calls: int(duration["count"]) ?? 0,
+                    costSats: 0,
+                    durationSeconds: double(duration["sum"]) ?? 0
+                ))
+                seenHosts.insert(host)
+            }
+        }
+        return bills
+    }
+
+    /// Canonical Layer 1 host for an `llm.by_system` key.
+    private static func llmVendorHost(forSystem system: String) -> String? {
+        switch system.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "openrouter": return "openrouter.ai"
+        case "anthropic": return "api.anthropic.com"
+        case "": return nil
+        default: return system.lowercased()
+        }
     }
 
     private static func dict(_ value: Any?) -> [String: Any]? {
