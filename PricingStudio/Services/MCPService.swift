@@ -190,10 +190,26 @@ actor MCPService {
 
     func lookupOperator(npub: String, onStep: @Sendable (ConnectionStep) -> Void) async throws -> MemberRecord {
         onStep(.resolvingOracle)
-        let oracleURL = try await RegistryService.resolveOracleURL(forOperator: npub)
+        let oracleURL: URL
+        do {
+            oracleURL = try await RegistryService.resolveOracleURL(forOperator: npub)
+        } catch RegistryError.operatorNotFound {
+            // Cache lag after a same-day adoption: still ask the live Oracle.
+            oracleURL = try await RegistryService.resolveOracleURL()
+        }
 
         onStep(.lookingUpOperator)
         return try await callOracleLookup(oracleURL: oracleURL, npub: npub)
+    }
+
+    /// Resolve an Oracle URL for `npub`, falling back to any listed Oracle
+    /// when the GitHub cache has not picked up a new member yet.
+    func resolveOracleURLForLookup(npub: String) async throws -> URL {
+        do {
+            return try await RegistryService.resolveOracleURL(forOperator: npub)
+        } catch RegistryError.operatorNotFound {
+            return try await RegistryService.resolveOracleURL()
+        }
     }
 
     func resolveOracleURL(forOperator npub: String) async throws -> URL {
@@ -224,7 +240,7 @@ actor MCPService {
 
     // MARK: - Oracle Lookup
 
-    private func callOracleLookup(oracleURL: URL, npub: String) async throws -> MemberRecord {
+    func callOracleLookup(oracleURL: URL, npub: String) async throws -> MemberRecord {
         await traffic(.outbound, label: "Oracle Connect", detail: "SSE → \(oracleURL.absoluteString) (Bearer auth)")
 
         let client = Client(name: "PricingStudio", version: "1.0.0")

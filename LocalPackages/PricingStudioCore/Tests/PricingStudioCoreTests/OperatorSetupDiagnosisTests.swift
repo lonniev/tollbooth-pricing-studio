@@ -1,8 +1,16 @@
 import XCTest
 @testable import PricingStudioCore
 
-/// Pins the Pricing tab diagnosis that HomeData currently hits, then the
-/// Oracle-adopted rule that replaces it.
+/// Pins the Pricing tab diagnosis after the Oracle-adopted fix.
+///
+/// Pre-fix behaviour, recorded before this change:
+/// - HomeData with Neon configured and BTCPay missing already mapped to
+///   registered-but-needs-configuration when onboarding answered.
+/// - Missing `neon_database_url` mapped to Not Registered even if the
+///   Oracle would confirm adoption.
+/// - A GitHub registry-cache miss plus a failed Oracle check mapped to
+///   Not Registered. That check resolved the Oracle URL through the same
+///   cache, so a newly adopted operator could miss both.
 final class OperatorSetupDiagnosisTests: XCTestCase {
 
     /// Live HomeData onboarding (2026-12-29): Neon is configured; BTCPay
@@ -13,71 +21,131 @@ final class OperatorSetupDiagnosisTests: XCTestCase {
         "btcpay_store_id",
     ]
 
-    // MARK: - Current behaviour (pre-fix)
-
-    /// HomeData with a URL, Neon present, BTCPay missing: current onboarding
-    /// path already chooses registered-but-needs-configuration.
-    func testCurrentHomeDataBTCPayGapIsRegisteredNotConfigured() {
+    func testHomeDataBTCPayGapIsRegisteredNotConfigured() {
         XCTAssertEqual(
-            OperatorSetupDiagnosis.currentOutcome(
+            OperatorSetupDiagnosis.outcome(
                 hasLocalAuthority: true,
                 hasEndpoint: true,
                 onboardingReady: false,
                 missingFields: homeDataMissing,
-                registryCacheHit: true,
-                oracleCheckSawRole: true
+                oracleRegistered: true
             ),
             .registeredNotConfigured
         )
     }
 
-    /// Current rule: missing Neon is treated as unregistered even if a
-    /// later Oracle lookup would succeed. This is the quirk HomeData does
-    /// *not* hit today, because Neon is already configured.
-    func testCurrentMissingNeonIsNotRegisteredEvenWhenOracleWouldConfirm() {
+    /// Oracle adoption wins even when onboarding still lists Neon missing.
+    func testOracleAdoptedNeverNotRegisteredWhenNeonMissing() {
         XCTAssertEqual(
-            OperatorSetupDiagnosis.currentOutcome(
+            OperatorSetupDiagnosis.outcome(
                 hasLocalAuthority: false,
                 hasEndpoint: true,
                 onboardingReady: false,
                 missingFields: ["neon_database_url", "btcpay_host"],
-                registryCacheHit: false,
-                oracleCheckSawRole: true
+                oracleRegistered: true
+            ),
+            .registeredNotConfigured
+        )
+    }
+
+    /// Quirk kept: Neon missing, Oracle silent or negative, no local
+    /// Authority → still the seeking-adoption screen.
+    func testMissingNeonWithoutOracleConfirmationStaysNotRegistered() {
+        XCTAssertEqual(
+            OperatorSetupDiagnosis.outcome(
+                hasLocalAuthority: false,
+                hasEndpoint: true,
+                onboardingReady: false,
+                missingFields: ["neon_database_url"],
+                oracleRegistered: false
+            ),
+            .notRegistered
+        )
+        XCTAssertEqual(
+            OperatorSetupDiagnosis.outcome(
+                hasLocalAuthority: false,
+                hasEndpoint: true,
+                onboardingReady: false,
+                missingFields: ["neon_database_url"],
+                oracleRegistered: nil
             ),
             .notRegistered
         )
     }
 
-    /// Current Oracle fallback: a GitHub cache miss plus a failed Oracle
-    /// check (the check itself resolves the Oracle URL through that cache)
-    /// lands on Not Registered.
-    func testCurrentCacheMissAndFailedOracleCheckIsNotRegistered() {
+    func testOracleMissWithoutLocalAuthorityIsNotRegistered() {
         XCTAssertEqual(
-            OperatorSetupDiagnosis.currentOutcome(
+            OperatorSetupDiagnosis.outcome(
                 hasLocalAuthority: false,
                 hasEndpoint: true,
                 onboardingReady: nil,
                 missingFields: [],
-                registryCacheHit: false,
-                oracleCheckSawRole: false
+                oracleRegistered: false
             ),
             .notRegistered
         )
     }
 
-    /// Local operator with neither Authority nor URL skips the network and
-    /// shows Not Registered.
-    func testCurrentNoAuthorityNoURLIsNotRegistered() {
+    func testOracleHitAfterOnboardingFailureProceeds() {
         XCTAssertEqual(
-            OperatorSetupDiagnosis.currentOutcome(
+            OperatorSetupDiagnosis.outcome(
+                hasLocalAuthority: false,
+                hasEndpoint: true,
+                onboardingReady: nil,
+                missingFields: [],
+                oracleRegistered: true
+            ),
+            .proceed
+        )
+    }
+
+    func testNoAuthorityNoURLWithoutOracleIsNotRegistered() {
+        XCTAssertEqual(
+            OperatorSetupDiagnosis.outcome(
                 hasLocalAuthority: false,
                 hasEndpoint: false,
                 onboardingReady: nil,
                 missingFields: [],
-                registryCacheHit: false,
-                oracleCheckSawRole: false
+                oracleRegistered: false
             ),
             .notRegistered
+        )
+    }
+
+    func testOracleAdoptedWithoutLocalURLProceeds() {
+        XCTAssertEqual(
+            OperatorSetupDiagnosis.outcome(
+                hasLocalAuthority: false,
+                hasEndpoint: false,
+                onboardingReady: nil,
+                missingFields: [],
+                oracleRegistered: true
+            ),
+            .proceed
+        )
+    }
+
+    func testReadyOnboardingProceeds() {
+        XCTAssertEqual(
+            OperatorSetupDiagnosis.outcome(
+                hasLocalAuthority: true,
+                hasEndpoint: true,
+                onboardingReady: true,
+                missingFields: [],
+                oracleRegistered: true
+            ),
+            .proceed
+        )
+    }
+
+    func testMissingSetupSummaryNamesBTCPayFields() {
+        XCTAssertEqual(
+            OperatorSetupDiagnosis.missingSetupSummary(homeDataMissing),
+            "Missing Btcpay Host, Btcpay API Key, and Btcpay Store ID."
+        )
+        XCTAssertFalse(
+            OperatorSetupDiagnosis.missingSetupSummary(homeDataMissing)?
+                .contains("btcpay_host") ?? true
         )
     }
 

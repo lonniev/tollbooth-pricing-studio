@@ -931,6 +931,14 @@ struct PricingDetailView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 400)
 
+                if let summary = missingSetupSummary {
+                    Text(summary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 400)
+                }
+
                 if let url = target.mcpEndpointURL, !url.isEmpty,
                    let link = URL(string: url) {
                     Link(url, destination: link)
@@ -1132,11 +1140,18 @@ struct PricingDetailView: View {
     }
 
 
+    private var missingSetupSummary: String? {
+        let fields: [String]
+        if !viewModel.missingSetupFields.isEmpty {
+            fields = viewModel.missingSetupFields
+        } else {
+            fields = onboardingStatus?.missing.map(\.field) ?? []
+        }
+        return OperatorSetupDiagnosis.missingSetupSummary(fields)
+    }
+
     private func fieldLabel(_ field: String) -> String {
-        field.replacingOccurrences(of: "_", with: " ")
-            .split(separator: " ")
-            .map { $0.prefix(1).uppercased() + $0.dropFirst() }
-            .joined(separator: " ")
+        OperatorSetupDiagnosis.setupFieldLabel(field)
     }
 
     private func categoryIcon(_ category: String) -> String {

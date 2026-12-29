@@ -14,58 +14,65 @@ final class OperatorSetupDiagnosisTests: XCTestCase {
         "btcpay_store_id",
     ]
 
-    /// Current HomeData onboarding: Neon configured, BTCPay missing.
-    func testCurrentHomeDataBTCPayGapIsRegisteredNotConfigured() {
+    /// HomeData: Neon configured, BTCPay missing, Oracle lists it adopted.
+    func testHomeDataBTCPayGapIsRegisteredNotConfigured() {
         XCTAssertEqual(
             PricingViewModel.setupOutcome(
                 hasLocalAuthority: true,
                 hasEndpoint: true,
                 onboardingReady: false,
                 missingFields: homeDataMissing,
-                registryCacheHit: true,
-                oracleCheckSawRole: true
+                oracleRegistered: true
             ),
             .registeredNotConfigured
         )
     }
 
-    /// Current Neon-as-orphan rule, even if Oracle would confirm adoption.
-    func testCurrentMissingNeonIsNotRegistered() {
+    /// Oracle-adopted operators never land on Not Registered, even if
+    /// onboarding still reports Neon missing.
+    func testOracleAdoptedNeverNotRegistered() {
         XCTAssertEqual(
             PricingViewModel.setupOutcome(
                 hasLocalAuthority: false,
                 hasEndpoint: true,
                 onboardingReady: false,
                 missingFields: ["neon_database_url"],
-                registryCacheHit: false,
-                oracleCheckSawRole: true
+                oracleRegistered: true
             ),
-            .notRegistered
+            .registeredNotConfigured
         )
     }
 
-    /// Current cache-miss + failed Oracle check → Not Registered.
-    func testCurrentCacheMissIsNotRegisteredWhenOracleCheckFails() {
+    /// Quirk kept: Neon missing and Oracle has not confirmed adoption.
+    func testMissingNeonWithoutOracleConfirmationStaysNotRegistered() {
         XCTAssertEqual(
             PricingViewModel.setupOutcome(
                 hasLocalAuthority: false,
                 hasEndpoint: true,
-                onboardingReady: nil,
-                missingFields: [],
-                registryCacheHit: false,
-                oracleCheckSawRole: false
+                onboardingReady: false,
+                missingFields: ["neon_database_url"],
+                oracleRegistered: false
             ),
             .notRegistered
         )
     }
 
-    /// Gate lift still only applies to the configuration screen, not
-    /// Not Registered — HomeData must land on the former to recover.
+    /// Gate lift still only applies to the configuration screen. HomeData
+    /// must land there so Check can recover after credentials arrive.
     func testGateDoesNotLiftFromNotRegistered() {
         XCTAssertFalse(
             PricingViewModel.shouldLiftConfigurationGate(
                 statusReady: true,
                 screenState: .notRegistered
+            )
+        )
+    }
+
+    func testGateLiftsFromRegisteredNotConfiguredWhenReady() {
+        XCTAssertTrue(
+            PricingViewModel.shouldLiftConfigurationGate(
+                statusReady: true,
+                screenState: .registeredNotConfigured
             )
         )
     }

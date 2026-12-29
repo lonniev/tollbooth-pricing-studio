@@ -42,6 +42,8 @@ import PackageDescription
 // each `service_status` read returns, and Authority read refresh policy
 // so a manual Refresh or courier delivery skips the hourly vendor-spend
 // cache while automatic polls honor it),
+// operator setup diagnosis so an Oracle-adopted operator is never shown as
+// unregistered (OperatorSetupDiagnosis, OracleMemberLookup),
 // and Prefect Horizon / FastMCP Gateway `/api/v0` metrics (HorizonMetricsClient,
 // HorizonTargetResolver, HorizonMetricsPresentation, HorizonTopology,
 // HorizonFleetAggregator, HorizonAccountPresenter) so operator observability
