@@ -6,13 +6,19 @@ One-shot companion to the release pipeline, run when an entitlement change
 distribution profile. The capabilities come from the entitlements file itself,
 so a new entitlement only needs a line in CAPABILITY_FOR_ENTITLEMENT.
 Reuses the release pipeline's App Store Connect API-key secrets via
-asc_common. Idempotent: an already-enabled capability and an already-fresh
-profile are both treated as success.
+asc_common.
+
+Re-enabling a capability that is already on still modifies the App ID, and
+Apple then marks every OTHER profile for that App ID invalid. The iOS
+profile "PricingStudio AppStore" and the Mac Catalyst profile
+"PricingStudio Mac AppStore" share one App ID, so the script reads the
+App ID's existing capabilities first and only enables the missing ones.
+A run that changes no capability leaves the other profiles alone.
 
 Steps:
   1. Find the bundle ID resource for --bundle-id.
-  2. Enable each capability the entitlements file declares (409/conflict =
-     already on).
+  2. Read the capabilities already enabled on the App ID, and enable only
+     the ones the entitlements file declares that are missing.
   3. Find the newest valid Apple Distribution certificate.
   4. Delete any existing profile named --profile-name (profiles are immutable;
      a capability change makes the old one stale).
@@ -84,6 +90,17 @@ def find_bundle_id(token: str, identifier: str) -> str:
     if not matches:
         fail(f"No bundle ID resource found for '{identifier}'.")
     return matches[0]["id"]
+
+
+def enabled_capabilities(token: str, bundle_resource_id: str) -> set[str]:
+    """The capability types already enabled on the App ID."""
+    status, data = api(
+        "GET", f"/v1/bundleIds/{bundle_resource_id}/bundleIdCapabilities", token,
+        query={"fields[bundleIdCapabilities]": "capabilityType", "limit": "200"},
+    )
+    if status != 200:
+        fail(f"Could not list the App ID's capabilities (HTTP {status}).", data)
+    return {c["attributes"].get("capabilityType") for c in data.get("data", [])}
 
 
 def enable_capability(token: str, bundle_resource_id: str, capability: str) -> None:
@@ -182,7 +199,11 @@ def main() -> None:
     token = make_token()
     bundle_resource_id = find_bundle_id(token, args.bundle_id)
     note_keychain_groups(args.entitlements)
+    already_enabled = enabled_capabilities(token, bundle_resource_id)
     for capability in capabilities_for(args.entitlements):
+        if capability in already_enabled:
+            print(f"{capability} already enabled — OK.")
+            continue
         enable_capability(token, bundle_resource_id, capability)
     cert_id = find_distribution_cert(token)
     delete_stale_profiles(token, args.profile_name)
