@@ -1,3 +1,6 @@
+// VisionKit's DataScannerViewController does not exist on Mac Catalyst, so
+// the scanner is iOS-only and the Mac build offers Paste alone.
+#if !targetEnvironment(macCatalyst)
 import SwiftUI
 import VisionKit
 
@@ -80,3 +83,4 @@ struct NWCQRScannerSheet: View {
         }
     }
 }
+#endif

@@ -11,7 +11,9 @@ struct AddNWCConnectionSheet: View {
     @State private var step: Step = .choose
     @State private var name = ""
     @State private var connectionURI = ""
+    #if !targetEnvironment(macCatalyst)
     @State private var showScanner = false
+    #endif
     @State private var isChecking = false
     @State private var failure: String?
     @State private var payInvoiceWarning = false
@@ -42,11 +44,13 @@ struct AddNWCConnectionSheet: View {
                     }
                 }
             }
+            #if !targetEnvironment(macCatalyst)
             .sheet(isPresented: $showScanner) {
                 NWCQRScannerSheet { code in
                     connectionURI = code
                 }
             }
+            #endif
         }
         .onAppear {
             if let replacing {
@@ -132,11 +136,13 @@ struct AddNWCConnectionSheet: View {
                     Label("Paste", systemImage: "doc.on.clipboard")
                 }
                 .accessibilityLabel("Paste connection string")
+                #if !targetEnvironment(macCatalyst)
                 Button {
                     showScanner = true
                 } label: {
                     Label("Scan QR code", systemImage: "qrcode.viewfinder")
                 }
+                #endif
             } footer: {
                 Text("Starts with nostr+walletconnect://")
             }
