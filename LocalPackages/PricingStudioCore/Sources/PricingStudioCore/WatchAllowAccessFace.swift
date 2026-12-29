@@ -71,10 +71,14 @@ public enum WatchAllowAccessFace {
     public static let paymentApproved = "Approved."
     public static let paymentFailed = "Payment failed."
 
-    /// Primary button on the decision screen. `durationLabel` is already
-    /// plain language (`2 hours`), not a `cache_duration` code.
-    public static func grantButtonTitle(for durationLabel: String) -> String {
-        "Grant for \(durationLabel)"
+    /// Primary button on the decision screen. It names the selected
+    /// `cache_duration` code (`Approve 7d`),
+    /// so the button confirms the choice and stays short on a 41 mm face.
+    /// An empty code is `defaultDuration`, as `durationLabel` treats it.
+    public static func grantButtonTitle(forDurationCode code: String) -> String {
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chosen = trimmed.isEmpty ? ProofApprovalService.defaultDuration : trimmed
+        return "Approve \(chosen.lowercased())"
     }
 
     /// Confirmation held on the face before All Clear.

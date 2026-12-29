@@ -448,12 +448,13 @@ struct WatchApprovalDetailView: View {
                 Button {
                     center.beginApprove(item, duration: duration)
                 } label: {
-                    Text(WatchAllowAccessFace.grantButtonTitle(
-                        for: ProofApprovalService.durationLabel(for: duration)
-                    ))
-                    .frame(maxWidth: .infinity)
+                    Text(WatchAllowAccessFace.grantButtonTitle(forDurationCode: duration))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(.green)
                 .disabled(!center.approveEnabled(for: item))
                 Button(role: .destructive) {
                     center.reject(item)
@@ -530,15 +531,23 @@ struct WatchApprovalDetailView: View {
         return Button {
             duration = option
         } label: {
-            Text(ProofApprovalService.durationLabel(for: option))
-                .font(selected ? .caption2.bold() : .caption2)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity)
+            HStack(spacing: 2) {
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.caption2.bold())
+                        .accessibilityHidden(true)
+                }
+                Text(ProofApprovalService.durationLabel(for: option))
+                    .font(selected ? .caption2.bold() : .caption2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(selected ? .borderedProminent : .bordered)
         .controlSize(.small)
-        .tint(selected ? Color.accentColor : Color.secondary)
+        .tint(selected ? Color.green : Color.secondary)
+        .accessibilityLabel(ProofApprovalService.durationLabel(for: option))
         .accessibilityAddTraits(selected ? .isSelected : AccessibilityTraits())
         .disabled(!center.approveEnabled(for: item))
     }
