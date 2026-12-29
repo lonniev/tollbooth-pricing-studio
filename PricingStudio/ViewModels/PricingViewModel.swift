@@ -791,6 +791,26 @@ final class PricingViewModel {
         startLoading(for: target)
     }
 
+    /// Hosted wrapper so PricingStudioTests can pin the setup diagnosis
+    /// without driving the network load path.
+    static func setupOutcome(
+        hasLocalAuthority: Bool,
+        hasEndpoint: Bool,
+        onboardingReady: Bool?,
+        missingFields: [String],
+        registryCacheHit: Bool,
+        oracleCheckSawRole: Bool
+    ) -> OperatorSetupDiagnosis.Outcome {
+        OperatorSetupDiagnosis.currentOutcome(
+            hasLocalAuthority: hasLocalAuthority,
+            hasEndpoint: hasEndpoint,
+            onboardingReady: onboardingReady,
+            missingFields: missingFields,
+            registryCacheHit: registryCacheHit,
+            oracleCheckSawRole: oracleCheckSawRole
+        )
+    }
+
     /// Whether a fresh onboarding status should lift the "needs configuration" gate.
     ///
     /// Thin wrapper over `OnboardingGateLift.shouldLift` (PricingStudioCore) so
