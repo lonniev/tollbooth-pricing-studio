@@ -40,6 +40,7 @@ class FakeASC:
         self.capabilities = list(capabilities)
         self.profiles = [dict(p) for p in profiles]
         self.calls = []
+        self.created = 0
 
     def api(self, method, path, token, body=None, query=None):
         self.calls.append((method, path))
@@ -50,6 +51,8 @@ class FakeASC:
                 {"id": f"CAP{i}", "attributes": {"capabilityType": c}}
                 for i, c in enumerate(self.capabilities)
             ]}
+        if method == "GET" and path == f"/v1/bundleIds/{RESOURCE}/profiles":
+            return 200, {"data": self.profiles}
         if method == "POST" and path == "/v1/bundleIdCapabilities":
             self.capabilities.append(body["data"]["attributes"]["capabilityType"])
             return 201, {"data": {"id": "CAPNEW"}}
@@ -64,9 +67,11 @@ class FakeASC:
             self.profiles = [p for p in self.profiles if p["id"] != pid]
             return 204, {}
         if method == "POST" and path == "/v1/profiles":
+            self.created += 1
             attrs = dict(body["data"]["attributes"], profileState="ACTIVE")
-            self.profiles.append({"id": "NEW", "attributes": attrs})
-            return 201, {"data": {"id": "NEW", "attributes": attrs}}
+            pid = f"NEW{self.created}"
+            self.profiles.append({"id": pid, "attributes": attrs})
+            return 201, {"data": {"id": pid, "attributes": attrs}}
         raise AssertionError(f"unexpected call {method} {path}")
 
     def writes(self):
@@ -80,9 +85,9 @@ def profile(pid, name, profile_type):
 
 
 class ProvisionCapabilitiesTest(unittest.TestCase):
-    def run_script(self, fake):
+    def run_script(self, fake, *extra):
         argv = ["provision_capabilities.py", "--bundle-id", BUNDLE,
-                "--entitlements", str(ENTITLEMENTS)]
+                "--entitlements", str(ENTITLEMENTS), *extra]
         out = io.StringIO()
         with mock.patch.object(pc, "api", fake.api), \
                 mock.patch.object(pc, "make_token", lambda: "token"), \
@@ -136,6 +141,52 @@ class ProvisionCapabilitiesTest(unittest.TestCase):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             self.run_script(fake)
         self.assertEqual([c for c in fake.calls if c[0] != "GET"], [])
+
+    def active_profiles(self, fake):
+        return {p["attributes"]["name"]: p["attributes"]["profileType"]
+                for p in fake.profiles if p["attributes"]["profileState"] == "ACTIVE"}
+
+    def test_capability_change_regenerates_every_app_store_sibling(self):
+        fake = FakeASC(["PUSH_NOTIFICATIONS"], [
+            profile("IOS1", "PricingStudio AppStore", "IOS_APP_STORE"),
+            profile("MAC1", "PricingStudio Mac AppStore", "MAC_CATALYST_APP_STORE"),
+            profile("DEV1", "PricingStudio Development", "IOS_APP_DEVELOPMENT"),
+        ])
+        out = self.run_script(fake)
+        self.assertIn("ASSOCIATED_DOMAINS ENABLED on the App ID.", out)
+        self.assertIn(("DELETE", "/v1/profiles/IOS1"), fake.calls)
+        self.assertIn(("DELETE", "/v1/profiles/MAC1"), fake.calls)
+        # Development profiles are not App Store profiles and are left alone.
+        self.assertNotIn(("DELETE", "/v1/profiles/DEV1"), fake.calls)
+        self.assertEqual(self.active_profiles(fake), {
+            "PricingStudio AppStore": "IOS_APP_STORE",
+            "PricingStudio Mac AppStore": "MAC_CATALYST_APP_STORE",
+            "PricingStudio Development": "IOS_APP_DEVELOPMENT",
+        })
+
+    def test_capability_change_from_mac_run_regenerates_ios_sibling(self):
+        fake = FakeASC([], [
+            profile("IOS1", "PricingStudio AppStore", "IOS_APP_STORE"),
+            profile("MAC1", "PricingStudio Mac AppStore", "MAC_CATALYST_APP_STORE"),
+        ])
+        self.run_script(fake, "--profile-name", "PricingStudio Mac AppStore",
+                        "--profile-type", "MAC_CATALYST_APP_STORE")
+        self.assertIn(("DELETE", "/v1/profiles/IOS1"), fake.calls)
+        self.assertIn(("DELETE", "/v1/profiles/MAC1"), fake.calls)
+        self.assertEqual(self.active_profiles(fake), {
+            "PricingStudio AppStore": "IOS_APP_STORE",
+            "PricingStudio Mac AppStore": "MAC_CATALYST_APP_STORE",
+        })
+
+    def test_no_capability_change_leaves_sibling_alone(self):
+        fake = FakeASC(["PUSH_NOTIFICATIONS", "ASSOCIATED_DOMAINS"], [
+            profile("IOS1", "PricingStudio AppStore", "IOS_APP_STORE"),
+            profile("MAC1", "PricingStudio Mac AppStore", "MAC_CATALYST_APP_STORE"),
+        ])
+        self.run_script(fake)
+        self.assertIn(("DELETE", "/v1/profiles/IOS1"), fake.calls)
+        self.assertNotIn(("DELETE", "/v1/profiles/MAC1"), fake.calls)
+        self.assertIn("MAC1", [p["id"] for p in fake.profiles])
 
 
 if __name__ == "__main__":

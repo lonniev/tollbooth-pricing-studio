@@ -9,6 +9,8 @@ name: Provision App ID Capabilities
 # Capabilities already enabled on the App ID are left untouched, so
 # regenerating one profile does not invalidate the other profiles for the
 # same App ID (the iOS and Mac Catalyst profiles share one App ID).
+# When a capability really is enabled, the run regenerates every App Store
+# profile of the App ID, so no sibling profile is left invalid.
 #
 # The Mac Catalyst build signs with its own profile for the same App ID.
 # Create or refresh it with profile_name "PricingStudio Mac AppStore" and
