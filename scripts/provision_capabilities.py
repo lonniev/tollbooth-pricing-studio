@@ -103,7 +103,7 @@ def enabled_capabilities(token: str, bundle_resource_id: str) -> set[str]:
     """The capability types already enabled on the App ID."""
     status, data = api(
         "GET", f"/v1/bundleIds/{bundle_resource_id}/bundleIdCapabilities", token,
-        query={"fields[bundleIdCapabilities]": "capabilityType", "limit": "200"},
+        query={"fields[bundleIdCapabilities]": "capabilityType"},
     )
     if status != 200:
         fail(f"Could not list the App ID's capabilities (HTTP {status}).", data)
