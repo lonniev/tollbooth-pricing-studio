@@ -526,9 +526,10 @@ struct WatchApprovalDetailView: View {
         }
     }
 
+    @ViewBuilder
     private func durationChip(_ option: String) -> some View {
         let selected = duration == option
-        return Button {
+        let chip = Button {
             duration = option
         } label: {
             HStack(spacing: 2) {
@@ -544,12 +545,18 @@ struct WatchApprovalDetailView: View {
             }
             .frame(maxWidth: .infinity)
         }
-        .buttonStyle(selected ? .borderedProminent : .bordered)
         .controlSize(.small)
-        .tint(selected ? Color.green : Color.secondary)
         .accessibilityLabel(ProofApprovalService.durationLabel(for: option))
         .accessibilityAddTraits(selected ? .isSelected : AccessibilityTraits())
         .disabled(!center.approveEnabled(for: item))
+        // The two styles are different types, so pick one per branch.
+        if selected {
+            chip.buttonStyle(.borderedProminent)
+                .tint(.green)
+        } else {
+            chip.buttonStyle(.bordered)
+                .tint(.secondary)
+        }
     }
 
     private func prominent(_ title: String, _ value: String, _ font: Font) -> some View {
