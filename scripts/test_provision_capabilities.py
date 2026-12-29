@@ -47,6 +47,10 @@ class FakeASC:
         if method == "GET" and path == "/v1/bundleIds":
             return 200, {"data": [{"id": RESOURCE, "attributes": {"identifier": BUNDLE}}]}
         if method == "GET" and path == f"/v1/bundleIds/{RESOURCE}/bundleIdCapabilities":
+            if "limit" in (query or {}):
+                # The real API rejects paging on this relationship (HTTP 400).
+                return 400, {"errors": [{"status": "400", "detail":
+                    "The parameter 'limit' can not be used with this request"}]}
             return 200, {"data": [
                 {"id": f"CAP{i}", "attributes": {"capabilityType": c}}
                 for i, c in enumerate(self.capabilities)
