@@ -24,6 +24,9 @@ final class PricingViewModel {
     private(set) var loadedAt: Date?
     /// Package versions from the operator's `service_status` tool.
     private(set) var serviceVersions: [String: String]?
+    /// Wire keys still missing from the latest onboarding check. The
+    /// Registered screen names these with short labels.
+    private(set) var missingSetupFields: [String] = []
 
     /// Called when an operator lookup discovers an upstream authority.
     /// Parameters: (authorityNpub, displayName?, endpointURL?)
@@ -399,6 +402,7 @@ final class PricingViewModel {
         // A cache hit or successful lookup below re-populates these.
         memberRecord = nil
         serviceVersions = nil
+        missingSetupFields = []
 
         currentOperatorNpub = target.npub
 
@@ -424,6 +428,7 @@ final class PricingViewModel {
         resolvedOperatorNpub = nil
         memberRecord = nil
         serviceVersions = nil
+        missingSetupFields = []
         currentOperatorNpub = nil  // allow loadPricing guard to pass
         startLoading(for: target)
     }
@@ -460,10 +465,42 @@ final class PricingViewModel {
             return
         }
 
-        // Operator with no Authority link → not registered (skip network)
-        if let op = target as? Operator, op.authorityNpub == nil, op.mcpEndpointURL == nil {
-            state = .notRegistered
-            return
+        let operatorTarget = target as? Operator
+        var oracleRegistered: Bool?
+
+        // A local record with no URL can still be adopted. Ask the live
+        // Oracle before treating it as unregistered, and fill the endpoint
+        // from the member record when the lookup succeeds.
+        if let op = operatorTarget, op.mcpEndpointURL == nil || op.mcpEndpointURL?.isEmpty == true {
+            state = .loading(step: MCPService.ConnectionStep.lookingUpOperator.rawValue)
+            if let member = await lookupOracleMember(npub: target.npub) {
+                oracleRegistered = true
+                memberRecord = member
+                if let endpoint = member.mcpEndpointURL {
+                    op.mcpEndpointURL = endpoint
+                }
+                if let authNpub = member.upstreamAuthorityNpub {
+                    op.authorityNpub = authNpub
+                }
+            } else {
+                oracleRegistered = false
+            }
+        }
+
+        if operatorTarget != nil {
+            let outcome = OperatorSetupDiagnosis.outcome(
+                hasLocalAuthority: operatorTarget?.authorityNpub != nil,
+                hasEndpoint: !(target.mcpEndpointURL ?? "").isEmpty,
+                onboardingReady: nil,
+                missingFields: [],
+                oracleRegistered: oracleRegistered
+            )
+            if outcome == .notRegistered,
+               operatorTarget?.authorityNpub == nil,
+               (target.mcpEndpointURL ?? "").isEmpty {
+                state = .notRegistered
+                return
+            }
         }
 
         // Operator with MCP URL: check onboarding first — if not configured,
@@ -476,19 +513,46 @@ final class PricingViewModel {
                     endpointURL: url
                 )
                 if !status.ready {
-                    // An operator with no provisioned persistence (no Neon) has
-                    // not been adopted yet — show the orphan / seeking-adoption
-                    // state, not "registered but needs persistence". Per the
-                    // deferred-adoption model, Neon IS the adoption signal: an
-                    // operator missing it still needs an Authority to adopt it,
-                    // even though it's deployed and answering onboarding checks.
-                    let missingPersistence = status.missing.contains { $0.field == "neon_database_url" }
-                    state = missingPersistence ? .notRegistered : .registeredNotConfigured
+                    await applyIncompleteOnboarding(
+                        status: status,
+                        target: target,
+                        operatorTarget: operatorTarget,
+                        oracleRegistered: &oracleRegistered
+                    )
                     return
                 }
             } catch {
-                // Onboarding check failed — continue to pricing fetch
-                // (the operator might not have get_operator_onboarding_status yet)
+                // Cold start can hide onboarding for a few seconds. Retry
+                // once before falling through.
+                if let status = try? await mcpService.callGetOnboardingStatus(endpointURL: url) {
+                    if !status.ready {
+                        await applyIncompleteOnboarding(
+                            status: status,
+                            target: target,
+                            operatorTarget: operatorTarget,
+                            oracleRegistered: &oracleRegistered
+                        )
+                        return
+                    }
+                } else {
+                    let missingTool = error.localizedDescription.contains(
+                        "No get_operator_onboarding_status tool found"
+                    )
+                    if !missingTool {
+                        if oracleRegistered == nil {
+                            oracleRegistered = await checkOracleRegistration(npub: target.npub)
+                        }
+                        if oracleRegistered == true {
+                            // Adopted, but setup could not be read. Keep the
+                            // Registered screen rather than Not Registered
+                            // or a pricing fetch that hides the gap.
+                            state = .registeredNotConfigured
+                            return
+                        }
+                    }
+                    // Onboarding check failed — continue to pricing fetch
+                    // (the operator might not have get_operator_onboarding_status yet)
+                }
             }
         }
 
@@ -501,9 +565,17 @@ final class PricingViewModel {
         } catch let urlError as URLError where urlError.code == .cancelled {
             if case .loading = state { state = .idle }
         } catch RegistryError.operatorNotFound {
-            // Check Oracle directly — operator might be registered but MCP not serving yet
+            // GitHub cache can lag the live Oracle. Ask lookup_member
+            // directly — never through the cache-gated operator walk.
             let isInRegistry = await checkOracleRegistration(npub: target.npub)
-            state = isInRegistry ? .registeredNotConfigured : .notRegistered
+            let outcome = OperatorSetupDiagnosis.outcome(
+                hasLocalAuthority: operatorTarget?.authorityNpub != nil,
+                hasEndpoint: !(target.mcpEndpointURL ?? "").isEmpty,
+                onboardingReady: nil,
+                missingFields: missingSetupFields,
+                oracleRegistered: isInRegistry
+            )
+            state = outcome == .notRegistered ? .notRegistered : .registeredNotConfigured
         } catch {
             let msg = error.localizedDescription
             // "No pricing model" is not a fatal error — show empty loaded state
@@ -520,8 +592,14 @@ final class PricingViewModel {
     private func fetchPricingSteps(for target: any PricingTarget) async throws {
         try Task.checkCancellation()
 
-        // Step 1: Resolve Oracle URL (validates operator is discoverable)
-        _ = try await mcpService.resolveOracleURL(forOperator: target.npub)
+        // Step 1: Resolve Oracle URL. The GitHub cache can lag a same-day
+        // adoption, so a cache miss falls through to any listed Oracle
+        // rather than declaring the operator unregistered.
+        do {
+            _ = try await mcpService.resolveOracleURL(forOperator: target.npub)
+        } catch RegistryError.operatorNotFound {
+            _ = try await RegistryService.resolveOracleURL()
+        }
 
         try Task.checkCancellation()
         state = .loading(step: MCPService.ConnectionStep.authenticating.rawValue)
@@ -773,6 +851,7 @@ final class PricingViewModel {
         state = .cancelled
         currentOperatorNpub = nil
         memberRecord = nil
+        missingSetupFields = []
         loadedAt = nil
     }
 
@@ -789,6 +868,24 @@ final class PricingViewModel {
     func retry(for target: any PricingTarget) {
         currentOperatorNpub = nil
         startLoading(for: target)
+    }
+
+    /// Hosted wrapper so PricingStudioTests can pin the setup diagnosis
+    /// without driving the network load path.
+    static func setupOutcome(
+        hasLocalAuthority: Bool,
+        hasEndpoint: Bool,
+        onboardingReady: Bool?,
+        missingFields: [String],
+        oracleRegistered: Bool?
+    ) -> OperatorSetupDiagnosis.Outcome {
+        OperatorSetupDiagnosis.outcome(
+            hasLocalAuthority: hasLocalAuthority,
+            hasEndpoint: hasEndpoint,
+            onboardingReady: onboardingReady,
+            missingFields: missingFields,
+            oracleRegistered: oracleRegistered
+        )
     }
 
     /// Whether a fresh onboarding status should lift the "needs configuration" gate.
@@ -812,26 +909,54 @@ final class PricingViewModel {
         )
     }
 
-    /// Check the Oracle directly for this npub's registration status.
+    /// Incomplete onboarding: Oracle adoption wins over the Neon-orphan
+    /// shortcut. Missing credentials stay on the Registered screen.
+    private func applyIncompleteOnboarding(
+        status: MCPService.OnboardingStatus,
+        target: any PricingTarget,
+        operatorTarget: Operator?,
+        oracleRegistered: inout Bool?
+    ) async {
+        missingSetupFields = status.missing.map(\.field)
+        if oracleRegistered == nil {
+            oracleRegistered = await checkOracleRegistration(npub: target.npub)
+        }
+        let outcome = OperatorSetupDiagnosis.outcome(
+            hasLocalAuthority: operatorTarget?.authorityNpub != nil,
+            hasEndpoint: true,
+            onboardingReady: false,
+            missingFields: missingSetupFields,
+            oracleRegistered: oracleRegistered
+        )
+        state = outcome == .notRegistered ? .notRegistered : .registeredNotConfigured
+    }
+
+    /// Check the live Oracle for this npub. Uses any listed Oracle URL so a
+    /// GitHub cache miss cannot hide a same-day adoption.
     private func checkOracleRegistration(npub: String) async -> Bool {
+        if await lookupOracleMember(npub: npub) != nil {
+            return true
+        }
         do {
-            let mcpService = MCPService()
-            let oracleURL = try await mcpService.resolveOracleURL(forOperator: npub)
+            let oracleURL = try await mcpService.resolveOracleURLForLookup(npub: npub)
             let response = try await mcpService.callToolGeneric(
                 endpointURL: oracleURL,
                 toolName: "lookup_member",
                 arguments: ["npub": .string(npub)]
             )
-            // If lookup returns a result with role, the operator is registered
-            if let data = response.data(using: .utf8),
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               json["role"] != nil {
-                return true
-            }
+            return OracleMemberLookup.isRegisteredMember(responseText: response)
         } catch {
-            // Oracle unreachable — can't confirm either way
+            return false
         }
-        return false
+    }
+
+    private func lookupOracleMember(npub: String) async -> MemberRecord? {
+        do {
+            let oracleURL = try await mcpService.resolveOracleURLForLookup(npub: npub)
+            return try await mcpService.callOracleLookup(oracleURL: oracleURL, npub: npub)
+        } catch {
+            return nil
+        }
     }
 
     func reset() {
@@ -841,6 +966,7 @@ final class PricingViewModel {
         currentOperatorNpub = nil
         memberRecord = nil
         serviceVersions = nil
+        missingSetupFields = []
         loadedAt = nil
         // NOTE: cache is intentionally NOT cleared — survives selection changes
     }

@@ -215,5 +215,24 @@ jobs:
       - name: PricingStudioCore unit tests (host-free)
         run: swift test --package-path LocalPackages/PricingStudioCore
 
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -scheme PricingStudio \
+            -clonedSourcePackagesDirPath $RUNNER_TEMP/spm
+
+      # Hosted PricingStudioTests need the app as a test host, which cannot
+      # boot headless here. Compile them so a diagnosis pin that fails to
+      # build still reddens the PR (issue #88).
+      - name: Build PricingStudioTests (simulator, no signing)
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -scheme PricingStudio \
+            -destination 'generic/platform=iOS Simulator' \
+            -clonedSourcePackagesDirPath $RUNNER_TEMP/spm \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+
       - name: altool upload success detection
         run: python3 scripts/altool_upload.py self-test
