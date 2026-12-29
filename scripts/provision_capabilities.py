@@ -18,7 +18,8 @@ Steps:
      a capability change makes the old one stale).
   5. Create a fresh distribution profile with the SAME name, so
      ExportOptions-appstore.plist keeps working unchanged. watchOS App
-     Store profiles use profile type IOS_APP_STORE as well.
+     Store profiles use profile type IOS_APP_STORE as well; the Mac Catalyst
+     profile ("PricingStudio Mac AppStore") uses MAC_CATALYST_APP_STORE.
 
 Keychain Sharing is not an App Store Connect capability type. The API
 cannot enable it. When the entitlements file lists keychain-access-groups,
@@ -174,7 +175,8 @@ def main() -> None:
     parser.add_argument("--entitlements", default="PricingStudio/PricingStudio.entitlements",
                         type=Path)
     parser.add_argument("--profile-type", default="IOS_APP_STORE",
-                        help="ASC profileType. watchOS App Store profiles use IOS_APP_STORE.")
+                        help="ASC profileType. watchOS App Store profiles use IOS_APP_STORE; "
+                             "Mac Catalyst uses MAC_CATALYST_APP_STORE.")
     args = parser.parse_args()
 
     token = make_token()

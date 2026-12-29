@@ -23,6 +23,15 @@
 	  Patron nsecs are written to the shared group, the same group
 	  PricingStudioWatch.entitlements lists.
 	-->
+	<!--
+	  Mac Catalyst (Mac App Store) requires the App Sandbox, and the sandbox
+	  needs outgoing network access for the MCP, relay and Neon calls. iOS
+	  ignores both keys.
+	-->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<key>com.apple.security.network.client</key>
+	<true/>
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)com.tollbooth.dpyc.PricingStudio</string>
