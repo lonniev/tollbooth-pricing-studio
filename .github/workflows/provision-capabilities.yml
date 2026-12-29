@@ -5,6 +5,10 @@ name: Provision App ID Capabilities
 # API. Run this once after an entitlement change (e.g. aps-environment)
 # and before the next testflight.yml build, which fetches the fresh
 # profile automatically.
+#
+# The Mac Catalyst build signs with its own profile for the same App ID.
+# Create or refresh it with profile_name "PricingStudio Mac AppStore" and
+# profile_type MAC_CATALYST_APP_STORE (must match ExportOptions-mac-appstore.plist).
 on:
   workflow_dispatch:
     inputs:
@@ -21,7 +25,7 @@ on:
         required: false
         default: "PricingStudio/PricingStudio.entitlements"
       profile_type:
-        description: "ASC profileType. The Watch App Store profile also uses IOS_APP_STORE."
+        description: "ASC profileType. The Watch App Store profile also uses IOS_APP_STORE; the Mac profile uses MAC_CATALYST_APP_STORE."
         required: false
         default: "IOS_APP_STORE"
 

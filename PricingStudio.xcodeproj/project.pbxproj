@@ -241,7 +241,7 @@
 		WK000001000000000000011B /* WatchBuildCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = WK000001000000000000001B /* WatchBuildCatalog.swift */; };
 		WK0000010000000000000121 /* PricingStudioCore in Frameworks */ = {isa = PBXBuildFile; productRef = WK0000010000000000000141 /* PricingStudioCore */; };
 		WK0000010000000000000122 /* DPYCAuthKit in Frameworks */ = {isa = PBXBuildFile; productRef = WK0000010000000000000142 /* DPYCAuthKit */; };
-		WK0000010000000000000130 /* PricingStudioWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = WK00000100000000000000FF /* PricingStudioWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		WK0000010000000000000130 /* PricingStudioWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = WK00000100000000000000FF /* PricingStudioWatch.app */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		WK000001000000000000011A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = WK000001000000000000001A /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -1504,6 +1504,7 @@
 		};
 		WK0000010000000000000D31 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
+			platformFilter = ios;
 			target = WK000001000000000000005A /* PricingStudioWatch */;
 			targetProxy = WK0000010000000000000D30 /* PBXContainerItemProxy */;
 		};
@@ -1645,10 +1646,12 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = PricingStudio/Info.plist;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.business";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=macosx*]" = 26.5;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -1657,7 +1660,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.tollbooth.dpyc.PricingStudio;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MACCATALYST = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_STRICT_CONCURRENCY = targeted;
 				SWIFT_VERSION = 6.0;
@@ -1672,6 +1675,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = PricingStudio/PricingStudio.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "\"PricingStudio/Preview Content\"";
@@ -1679,10 +1683,12 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = PricingStudio/Info.plist;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.business";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				"IPHONEOS_DEPLOYMENT_TARGET[sdk=macosx*]" = 26.5;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -1691,8 +1697,9 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.tollbooth.dpyc.PricingStudio;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "PricingStudio AppStore";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "PricingStudio Mac AppStore";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MACCATALYST = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_STRICT_CONCURRENCY = targeted;
 				SWIFT_VERSION = 6.0;

@@ -1,8 +1,8 @@
 # Commit-phase CI for PRs — signing-free simulator builds that gate every change.
 #
 # The existing testflight.yml `build` runs only on push to main (it signs + uploads to
-# TestFlight), so it never gated PRs. This workflow compiles the iOS app and the
-# independent watchOS app on a PR with no secrets (CODE_SIGNING_ALLOWED=NO). The
+# TestFlight), so it never gated PRs. This workflow compiles the iOS app, its Mac
+# Catalyst build, and the independent watchOS app on a PR with no secrets (CODE_SIGNING_ALLOWED=NO). The
 # `build` job is the status check branch protection requires. It compiles Debug
 # and Release: Preview Content is a development asset, so a Debug-only gate
 # missed the Release archive failure that shipped in #256. It runs on
@@ -65,6 +65,31 @@ jobs:
             -scheme PricingStudio \
             -configuration Release \
             -destination 'generic/platform=iOS Simulator' \
+            -clonedSourcePackagesDirPath $RUNNER_TEMP/spm \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+
+      # The same app target ships to the Mac as a Mac Catalyst build (the
+      # testflight mac leg). The Watch app is filtered to iOS, so these
+      # catch an iOS-only API or a Watch dependency leaking into the Mac build.
+      - name: Build Debug (Mac Catalyst, no signing)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -scheme PricingStudio \
+            -configuration Debug \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            -clonedSourcePackagesDirPath $RUNNER_TEMP/spm \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+
+      - name: Build Release (Mac Catalyst, no signing)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -scheme PricingStudio \
+            -configuration Release \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
             -clonedSourcePackagesDirPath $RUNNER_TEMP/spm \
             -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO

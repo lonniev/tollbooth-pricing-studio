@@ -12,6 +12,16 @@
 # This is also why the PR gate (ci.yml) is a signing-free COMPILE gate: the app
 # cannot boot headless as a simulator test host, so behavior is verified
 # on-device via TestFlight rather than executed in CI.
+#
+# One App Store Connect app (com.tollbooth.dpyc.PricingStudio) carries both builds:
+#   ios - the iPhone/iPad app (.ipa) with the Watch app embedded, signed with
+#         Apple Distribution + "PricingStudio AppStore" / "PricingStudio Watch AppStore".
+#   mac - the Mac Catalyst app (.pkg), signed with Apple Distribution +
+#         "PricingStudio Mac AppStore", and its installer package with a Mac
+#         Installer Distribution certificate. That certificate is separate from
+#         the Apple Distribution one, so the mac leg runs only once the
+#         MAC_INSTALLER_CERT_P12_BASE64 secret exists. Until then, the plan job
+#         leaves it out and says so. The Watch app embeds in the iOS app only.
 name: Build, Archive, and Distribute
 
 on:
@@ -34,8 +44,31 @@ permissions:
   contents: write
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          MAC_INSTALLER_CERT_P12_BASE64: ${{ secrets.MAC_INSTALLER_CERT_P12_BASE64 }}
+        run: |
+          ios='{"platform":"ios","destination":"generic/platform=iOS","profiles":"PricingStudio AppStore;PricingStudio Watch AppStore","profile_ext":"mobileprovision","export_options":"ExportOptions-appstore.plist","info_plist":"PricingStudio.app/Info.plist","package":"ipa","altool_type":"ios"}'
+          mac='{"platform":"mac","destination":"generic/platform=macOS,variant=Mac Catalyst","profiles":"PricingStudio Mac AppStore","profile_ext":"provisionprofile","export_options":"ExportOptions-mac-appstore.plist","info_plist":"PricingStudio.app/Contents/Info.plist","package":"pkg","altool_type":"macos"}'
+          if [ -n "$MAC_INSTALLER_CERT_P12_BASE64" ]; then
+            echo "matrix={\"include\":[$ios,$mac]}" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Mac Catalyst upload skipped: add the MAC_INSTALLER_CERT_P12_BASE64 and MAC_INSTALLER_CERT_PASSWORD secrets (a Mac Installer Distribution certificate) to enable it."
+            echo "matrix={\"include\":[$ios]}" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: plan
+    name: build (${{ matrix.platform }})
     runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
 
     steps:
       - uses: actions/checkout@v7
@@ -56,32 +89,44 @@ jobs:
             -scheme PricingStudio \
             -clonedSourcePackagesDirPath $RUNNER_TEMP/spm
 
-      - name: Install signing certificate
+      - name: Install signing certificates
         env:
           P12_BASE64: ${{ secrets.DISTRIBUTION_CERT_P12_BASE64 }}
           P12_PASSWORD: ${{ secrets.DISTRIBUTION_CERT_PASSWORD }}
+          INSTALLER_P12_BASE64: ${{ matrix.platform == 'mac' && secrets.MAC_INSTALLER_CERT_P12_BASE64 || '' }}
+          INSTALLER_P12_PASSWORD: ${{ matrix.platform == 'mac' && secrets.MAC_INSTALLER_CERT_PASSWORD || '' }}
         run: |
+          set -eo pipefail
           KEYCHAIN_PATH=$RUNNER_TEMP/build.keychain
           security create-keychain -p "" $KEYCHAIN_PATH
           security set-keychain-settings -lut 21600 $KEYCHAIN_PATH
           security unlock-keychain -p "" $KEYCHAIN_PATH
-          echo "$P12_BASE64" | base64 --decode > $RUNNER_TEMP/cert.p12
-          security import $RUNNER_TEMP/cert.p12 -k $KEYCHAIN_PATH \
-            -P "$P12_PASSWORD" -T /usr/bin/codesign
+          import_p12() {
+            echo "$1" | base64 --decode > $RUNNER_TEMP/cert.p12
+            security import $RUNNER_TEMP/cert.p12 -k $KEYCHAIN_PATH \
+              -P "$2" -T /usr/bin/codesign -T /usr/bin/productbuild
+            rm -f $RUNNER_TEMP/cert.p12
+          }
+          import_p12 "$P12_BASE64" "$P12_PASSWORD"
+          if [ -n "$INSTALLER_P12_BASE64" ]; then
+            import_p12 "$INSTALLER_P12_BASE64" "$INSTALLER_P12_PASSWORD"
+          fi
           security list-keychain -d user -s $KEYCHAIN_PATH
           security set-key-partition-list -S apple-tool:,apple: \
             -s -k "" $KEYCHAIN_PATH
 
       - name: Install provisioning profiles
-        # Both profiles are fetched fresh from the App Store Connect API by
+        # Every profile is fetched fresh from the App Store Connect API by
         # name so a capability change (run the provision-capabilities workflow)
         # takes effect on the next build — no PROVISIONING_PROFILE_BASE64
         # secret rotation. The Watch app is embedded in the iOS archive and
-        # signed with its own profile.
+        # signed with its own profile; the mac leg needs only its Catalyst one.
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+          PROFILES: ${{ matrix.profiles }}
+          PROFILE_EXT: ${{ matrix.profile_ext }}
         run: |
           set -eo pipefail
           pip3 install --quiet --break-system-packages pyjwt cryptography \
@@ -93,18 +138,20 @@ jobs:
             local name="$1"
             local slug
             slug=$(printf '%s' "$name" | tr ' ' '_')
-            local pp_path="$RUNNER_TEMP/${slug}.mobileprovision"
+            local pp_path="$RUNNER_TEMP/${slug}.$PROFILE_EXT"
             python3 scripts/fetch_profile.py --profile-name "$name" --out "$pp_path"
             local decoded
             decoded=$(security cms -D -i "$pp_path")
             local pp_uuid pp_got
             pp_uuid=$(/usr/libexec/PlistBuddy -c "Print UUID" /dev/stdin <<< "$decoded")
             pp_got=$(/usr/libexec/PlistBuddy -c "Print Name" /dev/stdin <<< "$decoded")
-            cp "$pp_path" ~/Library/MobileDevice/Provisioning\ Profiles/$pp_uuid.mobileprovision
+            cp "$pp_path" ~/Library/MobileDevice/Provisioning\ Profiles/$pp_uuid.$PROFILE_EXT
             echo "Installed '$pp_got' ($pp_uuid)"
           }
-          install_profile "PricingStudio AppStore"
-          install_profile "PricingStudio Watch AppStore"
+          IFS=';' read -ra names <<< "$PROFILES"
+          for name in "${names[@]}"; do
+            install_profile "$name"
+          done
 
       - name: Compute version
         id: ver
@@ -162,7 +209,7 @@ jobs:
           # variables into CFBundleShortVersionString and CFBundleVersion.
           xcodebuild archive \
             -scheme PricingStudio \
-            -destination "generic/platform=iOS" \
+            -destination "${{ matrix.destination }}" \
             -archivePath $RUNNER_TEMP/PricingStudio.xcarchive \
             -clonedSourcePackagesDirPath $RUNNER_TEMP/spm \
             -skipPackagePluginValidation \
@@ -170,6 +217,7 @@ jobs:
             CURRENT_PROJECT_VERSION=${{ github.run_number }}
 
       - name: Verify iOS and Watch versions match
+        if: matrix.platform == 'ios'
         run: |
           set -eo pipefail
           IOS_PLIST="$RUNNER_TEMP/PricingStudio.xcarchive/Products/Applications/PricingStudio.app/Info.plist"
@@ -207,26 +255,27 @@ jobs:
             exit 1
           fi
 
-      - name: Export IPA
+      - name: Export
         run: |
           xcodebuild -exportArchive \
             -archivePath $RUNNER_TEMP/PricingStudio.xcarchive \
             -exportPath $RUNNER_TEMP/export \
-            -exportOptionsPlist ExportOptions-appstore.plist
+            -exportOptionsPlist ${{ matrix.export_options }}
 
       - name: Extract version
         id: version
         run: |
           VERSION=$(/usr/libexec/PlistBuddy -c \
             "Print CFBundleShortVersionString" \
-            $RUNNER_TEMP/PricingStudio.xcarchive/Products/Applications/PricingStudio.app/Info.plist)
+            $RUNNER_TEMP/PricingStudio.xcarchive/Products/Applications/${{ matrix.info_plist }})
           BUILD=$(/usr/libexec/PlistBuddy -c \
             "Print CFBundleVersion" \
-            $RUNNER_TEMP/PricingStudio.xcarchive/Products/Applications/PricingStudio.app/Info.plist)
+            $RUNNER_TEMP/PricingStudio.xcarchive/Products/Applications/${{ matrix.info_plist }})
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "build=$BUILD" >> $GITHUB_OUTPUT
 
       - name: Attach IPA to GitHub Release
+        if: matrix.platform == 'ios'
         # v3 (Node 24 runtime) regressed under our workflow — every push to
         # main after 2026-05-23 failed at this step with "HttpError: Bad
         # credentials" despite the auto-provisioned GITHUB_TOKEN and
@@ -255,7 +304,7 @@ jobs:
           set -eo pipefail
           echo "$ASC_PRIVATE_KEY_BASE64" | base64 --decode \
             > "$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
-          IPA="$(ls "$RUNNER_TEMP"/export/*.ipa)"
+          PACKAGE="$(ls "$RUNNER_TEMP"/export/*.${{ matrix.package }})"
 
           # altool prints "ERROR:" to stdout but can still EXIT 0 — notably the
           # "Failed to determine the Apple ID from Bundle ID" lookup failure
@@ -270,8 +319,8 @@ jobs:
             echo "::group::altool upload attempt $n/$attempts"
             set +e
             out="$(xcrun altool --upload-app \
-              --type ios \
-              --file "$IPA" \
+              --type ${{ matrix.altool_type }} \
+              --file "$PACKAGE" \
               --apiKey "$ASC_KEY_ID" \
               --apiIssuer "$ASC_ISSUER_ID" 2>&1)"
             code=$?
@@ -302,6 +351,7 @@ jobs:
           exit 1
 
       - name: Publish Watch build catalog
+        if: matrix.platform == 'ios'
         # The Watch reads this one file to notice a newer TestFlight build.
         # It is attached only after altool has accepted the IPA, and only to
         # the GitHub Release this workflow already creates. The Watch checks
@@ -333,6 +383,6 @@ jobs:
         if: always()
         run: |
           rm -f $RUNNER_TEMP/cert.p12
-          rm -f $RUNNER_TEMP/*.mobileprovision
+          rm -f $RUNNER_TEMP/*.mobileprovision $RUNNER_TEMP/*.provisionprofile
           rm -f $RUNNER_TEMP/AuthKey_*.p8
           security delete-keychain $RUNNER_TEMP/build.keychain 2>/dev/null || true
