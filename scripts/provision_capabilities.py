@@ -6,16 +6,29 @@ One-shot companion to the release pipeline, run when an entitlement change
 distribution profile. The capabilities come from the entitlements file itself,
 so a new entitlement only needs a line in CAPABILITY_FOR_ENTITLEMENT.
 Reuses the release pipeline's App Store Connect API-key secrets via
-asc_common. Idempotent: an already-enabled capability and an already-fresh
-profile are both treated as success.
+asc_common.
+
+Re-enabling a capability that is already on still modifies the App ID, and
+Apple then marks every OTHER profile for that App ID invalid. The iOS
+profile "PricingStudio AppStore" and the Mac Catalyst profile
+"PricingStudio Mac AppStore" share one App ID, so the script reads the
+App ID's existing capabilities first and only enables the missing ones.
+A run that changes no capability leaves the other profiles alone.
+
+When a capability really is enabled, Apple invalidates the App ID's other
+profiles. That run therefore regenerates every App Store profile of the
+App ID (the requested one plus its siblings, such as "PricingStudio
+AppStore" and "PricingStudio Mac AppStore"), so no run leaves a sibling
+profile invalid.
 
 Steps:
   1. Find the bundle ID resource for --bundle-id.
-  2. Enable each capability the entitlements file declares (409/conflict =
-     already on).
+  2. Read the capabilities already enabled on the App ID, and enable only
+     the ones the entitlements file declares that are missing.
   3. Find the newest valid Apple Distribution certificate.
   4. Delete any existing profile named --profile-name (profiles are immutable;
-     a capability change makes the old one stale).
+     a capability change makes the old one stale). If step 2 enabled a
+     capability, do the same for every other App Store profile of the App ID.
   5. Create a fresh distribution profile with the SAME name, so
      ExportOptions-appstore.plist keeps working unchanged. watchOS App
      Store profiles use profile type IOS_APP_STORE as well; the Mac Catalyst
@@ -86,7 +99,19 @@ def find_bundle_id(token: str, identifier: str) -> str:
     return matches[0]["id"]
 
 
-def enable_capability(token: str, bundle_resource_id: str, capability: str) -> None:
+def enabled_capabilities(token: str, bundle_resource_id: str) -> set[str]:
+    """The capability types already enabled on the App ID."""
+    status, data = api(
+        "GET", f"/v1/bundleIds/{bundle_resource_id}/bundleIdCapabilities", token,
+        query={"fields[bundleIdCapabilities]": "capabilityType", "limit": "200"},
+    )
+    if status != 200:
+        fail(f"Could not list the App ID's capabilities (HTTP {status}).", data)
+    return {c["attributes"].get("capabilityType") for c in data.get("data", [])}
+
+
+def enable_capability(token: str, bundle_resource_id: str, capability: str) -> bool:
+    """Enable a missing capability. Returns True if the App ID changed."""
     status, data = api("POST", "/v1/bundleIdCapabilities", token, body={
         "data": {
             "type": "bundleIdCapabilities",
@@ -100,11 +125,11 @@ def enable_capability(token: str, bundle_resource_id: str, capability: str) -> N
     })
     if status == 201:
         print(f"{capability} ENABLED on the App ID.")
-        return
+        return True
     detail = first_error_detail(data)
     if status in (400, 409) and ("already" in detail.lower() or "duplicate" in detail.lower()):
         print(f"{capability} already enabled — OK.")
-        return
+        return False
     fail(f"Could not enable {capability} (HTTP {status}): {detail}", data)
 
 
@@ -129,6 +154,22 @@ def find_distribution_cert(token: str) -> str:
         except ValueError:
             continue
     fail("No valid Apple Distribution certificate found.")
+
+
+def app_store_profiles(token: str, bundle_resource_id: str) -> dict[str, str]:
+    """Name → profileType of every App Store profile of the App ID."""
+    status, data = api(
+        "GET", f"/v1/bundleIds/{bundle_resource_id}/profiles", token,
+        query={"fields[profiles]": "name,profileType", "limit": "200"},
+    )
+    if status != 200:
+        fail(f"Could not list the App ID's profiles (HTTP {status}).", data)
+    profiles = {}
+    for profile in data.get("data", []):
+        attrs = profile["attributes"]
+        if attrs.get("profileType", "").endswith("_APP_STORE"):
+            profiles[attrs["name"]] = attrs["profileType"]
+    return profiles
 
 
 def delete_stale_profiles(token: str, name: str) -> None:
@@ -182,11 +223,30 @@ def main() -> None:
     token = make_token()
     bundle_resource_id = find_bundle_id(token, args.bundle_id)
     note_keychain_groups(args.entitlements)
+    already_enabled = enabled_capabilities(token, bundle_resource_id)
+    # Listed before any capability change, which can invalidate profiles.
+    siblings = app_store_profiles(token, bundle_resource_id)
+    capability_changed = False
     for capability in capabilities_for(args.entitlements):
-        enable_capability(token, bundle_resource_id, capability)
+        if capability in already_enabled:
+            print(f"{capability} already enabled — OK.")
+            continue
+        if enable_capability(token, bundle_resource_id, capability):
+            capability_changed = True
+
+    # The requested profile always; its siblings only when a capability
+    # change invalidated them.
+    targets = {args.profile_name: args.profile_type}
+    if capability_changed:
+        print("A capability changed, so every App Store profile of this App ID "
+              "is regenerated.")
+        for name, profile_type in siblings.items():
+            targets.setdefault(name, profile_type)
+
     cert_id = find_distribution_cert(token)
-    delete_stale_profiles(token, args.profile_name)
-    create_profile(token, args.profile_name, bundle_resource_id, cert_id, args.profile_type)
+    for name, profile_type in targets.items():
+        delete_stale_profiles(token, name)
+        create_profile(token, name, bundle_resource_id, cert_id, profile_type)
     print("Done. The next testflight.yml run fetches this profile automatically.")
 
 
