@@ -72,8 +72,7 @@ public enum WatchAllowAccessFace {
     public static let paymentFailed = "Payment failed."
 
     /// Primary button on the decision screen. It names the selected
-    /// `cache_duration` code (`Approve 7d`),
-    /// so the button confirms the choice and stays short on a 41 mm face.
+    /// `cache_duration` code (`Approve 7d`), so the button confirms the choice and stays short on a 41 mm face.
     /// An empty code is `defaultDuration`, as `durationLabel` treats it.
     public static func grantButtonTitle(forDurationCode code: String) -> String {
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
