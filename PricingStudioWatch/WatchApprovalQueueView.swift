@@ -448,12 +448,13 @@ struct WatchApprovalDetailView: View {
                 Button {
                     center.beginApprove(item, duration: duration)
                 } label: {
-                    Text(WatchAllowAccessFace.grantButtonTitle(
-                        for: ProofApprovalService.durationLabel(for: duration)
-                    ))
-                    .frame(maxWidth: .infinity)
+                    Text(WatchAllowAccessFace.grantButtonTitle(forDurationCode: duration))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(.green)
                 .disabled(!center.approveEnabled(for: item))
                 Button(role: .destructive) {
                     center.reject(item)
@@ -525,22 +526,37 @@ struct WatchApprovalDetailView: View {
         }
     }
 
+    @ViewBuilder
     private func durationChip(_ option: String) -> some View {
         let selected = duration == option
-        return Button {
+        let chip = Button {
             duration = option
         } label: {
-            Text(ProofApprovalService.durationLabel(for: option))
-                .font(selected ? .caption2.bold() : .caption2)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity)
+            HStack(spacing: 2) {
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.caption2.bold())
+                        .accessibilityHidden(true)
+                }
+                Text(ProofApprovalService.durationLabel(for: option))
+                    .font(selected ? .caption2.bold() : .caption2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
         .controlSize(.small)
-        .tint(selected ? Color.accentColor : Color.secondary)
+        .accessibilityLabel(ProofApprovalService.durationLabel(for: option))
         .accessibilityAddTraits(selected ? .isSelected : AccessibilityTraits())
         .disabled(!center.approveEnabled(for: item))
+        // The two styles are different types, so pick one per branch.
+        if selected {
+            chip.buttonStyle(.borderedProminent)
+                .tint(.green)
+        } else {
+            chip.buttonStyle(.bordered)
+                .tint(.secondary)
+        }
     }
 
     private func prominent(_ title: String, _ value: String, _ font: Font) -> some View {

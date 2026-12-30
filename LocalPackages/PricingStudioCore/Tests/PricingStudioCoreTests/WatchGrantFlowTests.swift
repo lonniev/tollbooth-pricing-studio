@@ -22,10 +22,7 @@ final class WatchGrantFlowTests: XCTestCase {
         XCTAssertEqual(ProofApprovalService.durationLabel(for: ""), "2 hours")
         XCTAssertEqual(ProofApprovalService.durationLabel(for: "nope"), "nope")
 
-        XCTAssertEqual(
-            WatchAllowAccessFace.grantButtonTitle(for: ProofApprovalService.durationLabel(for: "2h")),
-            "Grant for 2 hours"
-        )
+        XCTAssertEqual(WatchAllowAccessFace.grantButtonTitle(forDurationCode: "2h"), "Approve 2h")
         XCTAssertEqual(
             WatchAllowAccessFace.granted(for: ProofApprovalService.durationLabel(for: "30d")),
             "Granted for 30 days."
@@ -35,6 +32,38 @@ final class WatchGrantFlowTests: XCTestCase {
         XCTAssertTrue(WatchAllowAccessFace.isDecision(WatchAllowAccessFace.declined))
         XCTAssertFalse(WatchAllowAccessFace.isDecision("This proxy offer has expired."))
         XCTAssertFalse(WatchAllowAccessFace.isDecision("Granted for ."))
+    }
+
+    func testApproveButtonNamesEachSelectedDurationCode() {
+        let expected = [
+            "2h": "Approve 2h",
+            "1d": "Approve 1d",
+            "1w": "Approve 1w",
+            "7d": "Approve 7d",
+            "30d": "Approve 30d",
+            "90d": "Approve 90d",
+        ]
+        for (code, title) in expected {
+            XCTAssertEqual(WatchAllowAccessFace.grantButtonTitle(forDurationCode: code), title)
+        }
+        // The button follows the code the way the chips and the reply do.
+        XCTAssertEqual(WatchAllowAccessFace.grantButtonTitle(forDurationCode: " 7D "), "Approve 7d")
+        XCTAssertEqual(WatchAllowAccessFace.grantButtonTitle(forDurationCode: ""), "Approve 2h")
+        XCTAssertEqual(WatchAllowAccessFace.grantButtonTitle(forDurationCode: "unlimited"), "Approve unlimited")
+    }
+
+    func testApproveButtonTitleFitsTheSmallestWatch() {
+        let titles = ["2h", "1d", "1w", "7d", "30d", "90d", "unlimited"].map {
+            WatchAllowAccessFace.grantButtonTitle(forDurationCode: $0)
+        }
+        for title in titles {
+            for screen in WatchFaceLayout.screens {
+                XCTAssertTrue(
+                    WatchFaceLayout.fits(title, on: screen, scale: WatchFaceLayout.minimumScale, lines: 1),
+                    "\(title) should fit \(screen.name) on one line"
+                )
+            }
+        }
     }
 
     func testOnePendingRequestIsTheDecisionAndTwoOrMoreAreTheQueue() {
