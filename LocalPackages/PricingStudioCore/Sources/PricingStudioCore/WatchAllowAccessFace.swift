@@ -63,6 +63,15 @@ public enum WatchAllowAccessFace {
         isPayment ? paymentScreenTitle : grantScreenTitle
     }
 
+    /// Under the clue on the Grant Proxy screen. The clue is the request's
+    /// one-time nonce (`bold-hawk-42`), which the app or agent that asked
+    /// also shows. Comparing the two is how a person spots someone else's request.
+    public static let clueHint = "Approve only if your app or agent shows this same code."
+
+    public static func clueAccessibilityLabel(_ clue: String) -> String {
+        "Code to match: \(clue)"
+    }
+
     public static let paymentApprove = "Approve"
     public static let paymentDeny = "Deny"
     public static let paymentDryRun = "Dry run"
@@ -204,6 +213,20 @@ public enum WatchFaceLayout {
         }
         let piece = longestWrappedLine(text)
         return estimatedWidth(piece, scale: scale) <= width
+    }
+
+    public static let cluePointSize: CGFloat = 19
+    public static let clueAdvance: CGFloat = 0.62
+
+    /// True when the clue fits one line on every Watch, so it can be pinned
+    /// above the scrolling decision. The sender chooses the nonce. One that
+    /// is too long, or is not plain printable ASCII, scrolls and wraps in
+    /// full instead, so the face never cuts off part of what is compared.
+    public static func clueFitsPinned(_ clue: String) -> Bool {
+        guard !clue.isEmpty,
+              clue.unicodeScalars.allSatisfy({ (0x20...0x7E).contains($0.value) }) else { return false }
+        let width = CGFloat(clue.count) * cluePointSize * clueAdvance * minimumScale
+        return screens.allSatisfy { width <= usableWidth($0) }
     }
 
     private static func longestWrappedLine(_ text: String) -> String {
