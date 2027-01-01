@@ -304,6 +304,11 @@ struct WatchApprovalQueueView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
+            if !item.isPayment {
+                Text(item.nonce)
+                    .font(.caption2.monospaced().bold())
+                    .accessibilityLabel(WatchAllowAccessFace.clueAccessibilityLabel(item.nonce))
+            }
             countdown(item.expiresAt)
                 .font(.caption2.monospacedDigit())
         }
@@ -426,8 +431,16 @@ struct WatchApprovalDetailView: View {
     }
 
     private var grantBody: some View {
-        ScrollView {
+        let pinsClue = WatchFaceLayout.clueFitsPinned(item.nonce)
+        return ScrollView {
             VStack(alignment: .leading, spacing: 8) {
+                if !pinsClue {
+                    clue
+                }
+                Text(WatchAllowAccessFace.clueHint)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if center.submittingEventId == nil, let note = center.outcomeNote {
                     Text(note)
                         .font(WatchAllowAccessFace.isDecision(note) ? .headline : .caption2)
@@ -482,7 +495,6 @@ struct WatchApprovalDetailView: View {
                 .font(.footnote)
                 if showDetails {
                     VStack(alignment: .leading, spacing: 6) {
-                        detailLine("Nonce", item.nonce)
                         detailLine("Provenance", item.trustHeadline)
                         detailLine("npub", item.signerNpub)
                         WatchApprovalQueueView.countdownLine(item.expiresAt)
@@ -493,14 +505,34 @@ struct WatchApprovalDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .safeAreaInset(edge: .top, spacing: 4) {
-            WatchGrantProxyTitle(
-                title: WatchAllowAccessFace.decisionScreenTitle(isPayment: false),
-                onBack: onBack,
-                onRestart: { Task { await center.restart() } },
-                restartDisabled: center.isRestarting
-            )
+            VStack(spacing: 2) {
+                WatchGrantProxyTitle(
+                    title: WatchAllowAccessFace.decisionScreenTitle(isPayment: false),
+                    onBack: onBack,
+                    onRestart: { Task { await center.restart() } },
+                    restartDisabled: center.isRestarting
+                )
+                if pinsClue {
+                    clue
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 4)
+                }
+            }
             .background(.background)
         }
+    }
+
+    /// The request's one-time nonce, for the person to compare with the app
+    /// or agent that asked. Pinned, it stays in view beside Approve.
+    private var clue: some View {
+        Text(item.nonce)
+            .font(.title3.monospaced().bold())
+            .foregroundStyle(.yellow)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel(WatchAllowAccessFace.clueAccessibilityLabel(item.nonce))
     }
 
     /// The form's `cache_duration` codes, on this screen. The selection stays

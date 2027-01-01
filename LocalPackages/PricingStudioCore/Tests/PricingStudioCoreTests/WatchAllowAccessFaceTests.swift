@@ -127,6 +127,21 @@ final class WatchAllowAccessFaceTests: XCTestCase {
         XCTAssertFalse(WatchAllowAccessFace.isDecision("Watchifier HTTP 401: bad signature"))
     }
 
+    func testThreePartCluePinsOnEveryWatch() {
+        // tollbooth-dpyc builds adjective-noun-NN from words of 4 or 5 letters.
+        for clue in ["bold-hawk-42", "quick-arrow-99"] {
+            XCTAssertTrue(WatchFaceLayout.clueFitsPinned(clue), clue)
+            XCTAssertTrue(WatchAllowAccessFace.clueAccessibilityLabel(clue).contains(clue))
+        }
+    }
+
+    func testClueThatCouldBeCutOffIsNotPinned() {
+        XCTAssertFalse(WatchFaceLayout.clueFitsPinned(""))
+        XCTAssertFalse(WatchFaceLayout.clueFitsPinned("bold-hawk-42-and-a-tail-the-face-would-hide"))
+        XCTAssertFalse(WatchFaceLayout.clueFitsPinned("bold-hawk\n-42"))
+        XCTAssertFalse(WatchFaceLayout.clueFitsPinned("b\u{043E}ld-hawk-42"))
+    }
+
     func testFailureSentencesUseTollboothDPYC() {
         let unread = WatchAllowAccessFace.message(forTechnical: "The payload could not be read")
         XCTAssertEqual(unread, "The reply from Tollbooth DPYC couldn't be read.")
