@@ -47,11 +47,31 @@ public enum DMProtocolDetermination: Sendable {
     public struct RelayAccept: Equatable, Sendable {
         public let relay: URL
         public let accepted: Bool
+        /// The relay's own message, or why it could not be reached.
+        public let detail: String
 
-        public init(relay: URL, accepted: Bool) {
+        public init(relay: URL, accepted: Bool, detail: String = "") {
             self.relay = relay
             self.accepted = accepted
+            self.detail = detail
         }
+    }
+
+    /// Why the pinned relay did not take the message, one reason per protocol
+    /// leg. Nil when the pin accepted a leg, or was never tried.
+    public static func pinMissReason(
+        nip17Results: [RelayAccept],
+        nip04Results: [RelayAccept],
+        pinnedRelay: URL
+    ) -> String? {
+        let legs = [("NIP-17", nip17Results), ("NIP-04", nip04Results)]
+            .compactMap { name, results in
+                results.first { $0.relay == pinnedRelay }.map { (name, $0) }
+            }
+        guard !legs.isEmpty, !legs.contains(where: { $0.1.accepted }) else { return nil }
+        return legs
+            .map { "\($0.0): \($0.1.detail.isEmpty ? "refused without a reason" : $0.1.detail)" }
+            .joined(separator: "; ")
     }
 
     /// A protocol counts as delivered on the pinned relay when that relay

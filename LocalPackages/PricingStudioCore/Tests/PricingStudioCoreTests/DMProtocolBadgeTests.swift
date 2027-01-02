@@ -122,4 +122,32 @@ final class DMProtocolBadgeTests: XCTestCase {
         XCTAssertEqual(delivered, DMSendProtocols(nip17: true, nip04: true))
         XCTAssertEqual(delivered.badgeLabel, "nip17 + nip04")
     }
+
+    // MARK: - Pin miss reason
+
+    func testPinMissReasonNamesThePinnedRelaysOwnReasonPerLeg() {
+        let reason = DMProtocolDetermination.pinMissReason(
+            nip17Results: [
+                .init(relay: other, accepted: true),
+                .init(relay: pin, accepted: false, detail: "HTTP 403 \u{2014} upgrade rejected"),
+            ],
+            nip04Results: [
+                .init(relay: pin, accepted: false),
+                .init(relay: other, accepted: false, detail: "other relay's reason"),
+            ],
+            pinnedRelay: pin
+        )
+        XCTAssertEqual(reason, "NIP-17: HTTP 403 \u{2014} upgrade rejected; NIP-04: refused without a reason")
+    }
+
+    func testPinMissReasonIsNilWhenThePinTookALegOrWasNotTried() {
+        XCTAssertNil(DMProtocolDetermination.pinMissReason(
+            nip17Results: [.init(relay: pin, accepted: true)],
+            nip04Results: [.init(relay: pin, accepted: false, detail: "blocked")],
+            pinnedRelay: pin
+        ))
+        XCTAssertNil(DMProtocolDetermination.pinMissReason(
+            nip17Results: [accept(other, true)], nip04Results: [], pinnedRelay: pin
+        ))
+    }
 }

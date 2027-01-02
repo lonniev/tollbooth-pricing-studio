@@ -125,7 +125,7 @@ actor NostrDMService {
         }
 
         func accepts(from results: [(URL, Bool, String)]) -> [DMProtocolDetermination.RelayAccept] {
-            results.map { DMProtocolDetermination.RelayAccept(relay: $0.0, accepted: $0.1) }
+            results.map { DMProtocolDetermination.RelayAccept(relay: $0.0, accepted: $0.1, detail: $0.2) }
         }
 
         // NIP-17 gift wrap (kind 1059 → 13 → 14)
@@ -188,7 +188,13 @@ actor NostrDMService {
         }
 
         if let pinned = pinnedRelay, !pinnedOK {
-            let detail = errors.isEmpty ? "relay did not acknowledge the event" : errors.joined(separator: "; ")
+            // `errors` is empty when other relays took the message, so ask the
+            // pinned relay's own results for the reason.
+            let detail = DMProtocolDetermination.pinMissReason(
+                nip17Results: nip17Results,
+                nip04Results: nip04Results,
+                pinnedRelay: pinned
+            ) ?? (errors.isEmpty ? "relay did not acknowledge the event" : errors.joined(separator: "; "))
             await MainActor.run {
                 TrafficLogger.shared.log(.error, label: "DM Pin Missed", detail: "\(pinned.absoluteString): \(detail)", npub: senderNpub)
             }
