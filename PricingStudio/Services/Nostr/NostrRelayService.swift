@@ -427,7 +427,12 @@ final class NostrRelayService: Sendable {
                 return (relay, ok, detail)
             }
 
-            var detail = "no OK for \(eventId.prefix(8)) within \(Int(publishAckTimeout))s"
+            // `receive` returns nil both on timeout and when the relay hangs up.
+            // Time left on the clock means it hung up.
+            let hungUp = deadline.timeIntervalSinceNow > 1
+            var detail = hungUp
+                ? "connection closed before an OK for \(eventId.prefix(8))"
+                : "no OK for \(eventId.prefix(8)) within \(Int(publishAckTimeout))s"
             if !lastFrame.isEmpty {
                 detail += "; last frame: \(lastFrame.prefix(120))"
             }
@@ -439,7 +444,7 @@ final class NostrRelayService: Sendable {
             await MainActor.run {
                 TrafficLogger.shared.log(.error, label: "Relay Publish Failed", detail: "\(host): \(Self.describeError(error))")
             }
-            return (relay, false, error.localizedDescription)
+            return (relay, false, Self.describeError(error))
         }
     }
 
